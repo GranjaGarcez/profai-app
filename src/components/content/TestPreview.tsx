@@ -6,6 +6,7 @@ import SchoolProfileModal from '@/components/school/SchoolProfileModal'
 import ExamLauncher from '@/components/exam/ExamLauncher'
 import DifferentiationPanel from '@/components/content/DifferentiationPanel'
 import ImageStudio from '@/components/content/ImageStudio'
+import BankPicker from '@/components/content/BankPicker'
 import { useSchoolProfile } from '@/lib/hooks/useSchoolProfile'
 import { generateTestDocx } from '@/lib/export/testDocx'
 import { fixMarkSchemeSum } from '@/lib/exam/markScheme'
@@ -677,6 +678,7 @@ export default function TestPreview({
   const [addMenuGi, setAddMenuGi] = useState<number | null>(null)
   const [showDifferentiation, setShowDifferentiation] = useState(false)
   const [imageStudioFor, setImageStudioFor] = useState<{ gi: number; qi: number } | null>(null)
+  const [bankPickerGi, setBankPickerGi] = useState<number | null>(null)
   const [printMode, setPrintMode] = useState<'student' | 'teacher'>('student')
   const { profile, saveProfile, hasProfile } = useSchoolProfile()
 
@@ -804,6 +806,25 @@ export default function TestPreview({
       delete copy._bankId
       delete copy._criteriaStale
       groups[gi].questions.splice(qi + 1, 0, copy)
+      groups[gi].totalPoints = groups[gi].questions.reduce((s, q) => s + (q.points ?? 0), 0)
+      const total = groups.reduce((s, g) => s + (g.totalPoints ?? 0), 0)
+      return { ...t, groups, totalPoints: total }
+    }); markDirty()
+  }, [markDirty])
+
+  // Inserir questões vindas do banco (selector "Adicionar do banco"). Aditivo: cada
+  // uma recebe um index global novo e único, entra no fim do grupo, e as cotações são
+  // recalculadas. Não toca em nada do que já lá está. As questões já chegam no formato
+  // de exame (via bankToExamQuestion), com _bankId para rastreio e feedback 👍/👎.
+  const insertBankQuestions = useCallback((gi: number, incoming: Array<Record<string, unknown>>) => {
+    if (!incoming.length) return
+    setEditableTest(t => {
+      const groups = deepClone(t.groups ?? [])
+      if (!groups[gi]) return t
+      let maxIdx = groups.flatMap(g => g.questions).reduce((m, q) => Math.max(m, q.index ?? 0), 0)
+      for (const inc of incoming) {
+        groups[gi].questions.push({ ...(inc as unknown as Question), index: ++maxIdx })
+      }
       groups[gi].totalPoints = groups[gi].questions.reduce((s, q) => s + (q.points ?? 0), 0)
       const total = groups.reduce((s, g) => s + (g.totalPoints ?? 0), 0)
       return { ...t, groups, totalPoints: total }
@@ -1196,6 +1217,16 @@ export default function TestPreview({
           />
         )
       })()}
+      {bankPickerGi !== null && (
+        <BankPicker
+          subject={editableTest.subject}
+          yearLevel={editableTest.yearLevel}
+          topic={editableTest.topic}
+          existingBankIds={allQuestions.map(q => String(q._bankId ?? '')).filter(Boolean)}
+          onInsert={(qs) => { insertBankQuestions(bankPickerGi, qs); setBankPickerGi(null) }}
+          onClose={() => setBankPickerGi(null)}
+        />
+      )}
       {showDifferentiation && contentItemId && (
         <DifferentiationPanel
           contentItemId={contentItemId}
@@ -1721,6 +1752,13 @@ export default function TestPreview({
                         className="text-xs font-medium px-3 py-1.5 rounded-lg border transition-colors"
                         style={{ borderColor: '#C8A84B', color: '#92400e', background: '#fdf6e3' }}>
                         🖼️ Legendar imagem
+                      </button>
+                      <button
+                        onClick={() => { setAddMenuGi(null); setBankPickerGi(gi) }}
+                        title="Reutilizar questões já geradas (deste e de outros testes) do banco, por afinidade de disciplina, ano e tema"
+                        className="text-xs font-semibold px-3 py-1.5 rounded-lg border transition-colors"
+                        style={{ borderColor: '#00B4D8', color: '#0369a1', background: '#e0f7fc' }}>
+                        📚 Do banco
                       </button>
                       <button
                         onClick={() => { setAddMenuGi(null); addQuestion(gi, 'short_answer') }}

@@ -281,6 +281,94 @@ export async function markUsed(questionIds: string[], userId: string): Promise<v
   await supabase.rpc('increment_question_usage', { ids: questionIds })
 }
 
+// ── Pesquisa manual para o selector "Adicionar do banco" (editor) ──────────────
+// Candidatas RICAS (com metadados para o professor decidir) para INSERIR à mão num
+// teste. Difere de findQuestions(): não exclui as já usadas (o professor escolhe o
+// que quer), pesquisa tópico OU enunciado, e respeita "só as minhas". Só lê — nunca
+// escreve. Devolve já no formato de exame (via bankToExamQuestion) + metadados.
+export interface BankPickerItem {
+  question: Record<string, unknown>
+  meta: {
+    qualityScore: number
+    upvotes: number
+    downvotes: number
+    usageCount: number
+    isMine: boolean
+    topic: string
+    difficulty: string
+    type: string
+  }
+}
+
+export async function searchBankForPicker(params: {
+  subject: string
+  yearLevel: number
+  query?: string
+  types?: string[]
+  onlyMine?: boolean
+  userId: string
+  excludeBankIds?: string[]
+  limit?: number
+}): Promise<BankPickerItem[]> {
+  const supabase = createAdminClient()
+  const limit = Math.min(100, Math.max(1, params.limit ?? 50))
+  try {
+    let q = supabase
+      .from('question_bank')
+      .select('id, type, text, options, correct_answer, mark_scheme, figure, points, allow_calculator, bloom_level, difficulty, topic, quality_score, upvotes, downvotes, usage_count, created_by')
+      .eq('subject', params.subject)
+      .eq('year_level', params.yearLevel)
+      .eq('is_active', true)
+      .gte('quality_score', 0.5)
+    if (params.types?.length) q = q.in('type', params.types)
+    if (params.onlyMine) q = q.eq('created_by', params.userId)
+    // Pesquisa livre: palavra mais longa (só letras/dígitos, evita 400 no PostgREST)
+    // em tópico OU enunciado. Sem termo → devolve as de maior qualidade do tema.
+    const kw = String(params.query ?? '')
+      .split(/[\s,;]+/).map(w => w.replace(/[^\p{L}\p{N}]/gu, ''))
+      .filter(w => w.length >= 3).sort((a, b) => b.length - a.length)[0]
+    if (kw) q = q.or(`topic.ilike.*${kw}*,text.ilike.*${kw}*`)
+    q = q.order('quality_score', { ascending: false }).limit(limit + (params.excludeBankIds?.length ?? 0))
+
+    const { data, error } = await q
+    if (error) { console.warn('[BANK] searchBankForPicker erro:', error.message); return [] }
+
+    const exclude = new Set(params.excludeBankIds ?? [])
+    const items: BankPickerItem[] = []
+    for (const r of data ?? []) {
+      if (exclude.has(r.id as string)) continue
+      const bq: BankQuestion = {
+        id: r.id as string, subject: params.subject, year_level: params.yearLevel,
+        topic: String(r.topic ?? ''), type: String(r.type ?? 'short_answer'),
+        bloom_level: r.bloom_level ? String(r.bloom_level) : undefined,
+        difficulty: String(r.difficulty ?? 'medium'), text: String(r.text ?? ''),
+        options: (r.options as string[] | null) ?? undefined,
+        correct_answer: String(r.correct_answer ?? ''),
+        mark_scheme: r.mark_scheme ? String(r.mark_scheme) : undefined,
+        figure: r.figure ?? null, points: Number(r.points) || 5,
+        allow_calculator: Boolean(r.allow_calculator), quality_score: Number(r.quality_score ?? 0),
+      }
+      items.push({
+        question: bankToExamQuestion(bq, 0),
+        meta: {
+          qualityScore: Number(r.quality_score ?? 0),
+          upvotes: Number(r.upvotes ?? 0),
+          downvotes: Number(r.downvotes ?? 0),
+          usageCount: Number(r.usage_count ?? 0),
+          isMine: r.created_by === params.userId,
+          topic: String(r.topic ?? ''),
+          difficulty: String(r.difficulty ?? 'medium'),
+          type: String(r.type ?? 'short_answer'),
+        },
+      })
+      if (items.length >= limit) break
+    }
+    return items
+  } catch (err) {
+    console.warn('[BANK] searchBankForPicker falhou:', err); return []
+  }
+}
+
 // ── Converter questão do banco para o formato de exame ────────────────────────
 
 export function bankToExamQuestion(
