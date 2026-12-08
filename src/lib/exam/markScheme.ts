@@ -7,6 +7,24 @@
 
 const POINT_RE = /(=\s*)?(\d+(?:[.,]\d+)?)(\s*)(pts?|pontos?)\b/gi
 
+// Decide se um token "N pt/pontos" é uma REAFIRMAÇÃO DO TOTAL (não um critério
+// parcelar). É total quando:
+//  (a) vem com "= " ("… = 28pt"); ou
+//  (b) é precedido, no mesmo critério (até ao ";" anterior), pela palavra "total"
+//      sem um "(" pelo meio — ex: "Total de 6 pontos, distribuídos…"; ou
+//  (c) é seguido de "… no total / ao todo / no conjunto".
+// Sem isto, a frase em prosa "Total de 6 pontos" era contada como uma parcela de
+// 6, corrompendo a soma e a reescala (cabeçalho e critérios deixavam de bater).
+function isTotalToken(markScheme: string, eq: string | undefined, index: number): boolean {
+  if (eq) return true
+  const before = markScheme.slice(Math.max(0, index - 30), index)
+  const seg = before.split(';').pop() ?? before
+  const totalIdx = seg.toLowerCase().lastIndexOf('total')
+  if (totalIdx !== -1 && !seg.slice(totalIdx).includes('(')) return true
+  const after = markScheme.slice(index, index + 24).toLowerCase()
+  return /\bno\s+total\b|\bao\s+todo\b|\bno\s+conjunto\b/.test(after)
+}
+
 export function fixMarkSchemeSum(markScheme: string | undefined, points: number): string | undefined {
   // Alguns caminhos legados (ex: importação de documentos) podem gravar um
   // markScheme estruturado (objecto) em vez de texto — nunca assumir string.
@@ -15,10 +33,10 @@ export function fixMarkSchemeSum(markScheme: string | undefined, points: number)
   const all = [...markScheme.matchAll(POINT_RE)]
   if (all.length === 0) return markScheme
 
-  // Um "= Xpt" no fim é a soma restated, não um critério próprio — corrige-se
-  // à parte, forçando-o sempre a "points", nunca entra na reescala proporcional.
-  const criteria = all.filter(m => !m[1])
-  const totalRestated = all.find(m => m[1])
+  // Os tokens de total (restated ou em prosa) forçam-se sempre a "points" e nunca
+  // entram na reescala proporcional; só as parcelas verdadeiras é que são reescaladas.
+  const criteria = all.filter(m => !isTotalToken(markScheme, m[1], m.index ?? 0))
+  const totals = all.filter(m => isTotalToken(markScheme, m[1], m.index ?? 0))
   if (criteria.length === 0) return markScheme
 
   const values = criteria.map(m => parseFloat(m[2].replace(',', '.')))
@@ -26,7 +44,7 @@ export function fixMarkSchemeSum(markScheme: string | undefined, points: number)
   if (sum === 0) return markScheme
 
   const needsFix = Math.abs(sum - points) >= 0.01
-  const totalMismatched = totalRestated && Math.abs(parseFloat(totalRestated[2].replace(',', '.')) - points) >= 0.01
+  const totalMismatched = totals.some(m => Math.abs(parseFloat(m[2].replace(',', '.')) - points) >= 0.01)
   if (!needsFix && !totalMismatched) return markScheme
 
   // Reescala proporcionalmente e arredonda a inteiros com soma exacta = points
@@ -41,8 +59,8 @@ export function fixMarkSchemeSum(markScheme: string | undefined, points: number)
   for (let k = 0; k < remainder && k < order.length; k++) corrected[order[k].i] += 1
 
   let ci = 0
-  return markScheme.replace(POINT_RE, (_match, eq: string | undefined, _num: string, space: string, unit: string) => {
-    if (eq) return `${eq}${points}${space}${unit}`
+  return markScheme.replace(POINT_RE, (_match, eq: string | undefined, _num: string, space: string, unit: string, offset: number) => {
+    if (isTotalToken(markScheme, eq, offset)) return `${eq ?? ''}${points}${space}${unit}`
     return `${corrected[ci++]}${space}${unit}`
   })
 }
