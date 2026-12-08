@@ -2564,7 +2564,13 @@ function QuestionBlock({
                   <p>
                     <span className="font-bold" style={{ color: '#166534' }}>Critérios: </span>
                     {editing ? (
-                      <textarea value={fixMarkSchemeSum(q.markScheme, q.points) ?? ''} onChange={e => onChangeMarkScheme(e.target.value)} rows={3}
+                      // Enquanto editas, o campo mostra o teu texto CRU — assim podes reajustar
+                      // as parcelas livremente sem que a soma seja reescrita a cada tecla. A
+                      // consistência (parcelas = total) é aplicada só ao SAIR do campo (onBlur),
+                      // e também na correcção/impressão/vista fora de edição. Não se perde nada.
+                      <textarea value={q.markScheme ?? ''} onChange={e => onChangeMarkScheme(e.target.value)}
+                        onBlur={() => { const fixed = fixMarkSchemeSum(q.markScheme, q.points); if (typeof fixed === 'string' && fixed !== q.markScheme) onChangeMarkScheme(fixed) }}
+                        rows={3}
                         style={{ width: '100%', resize: 'vertical', border: '1.5px dashed #00B4D8', borderRadius: 4, background: 'transparent', outline: 'none', fontSize: '0.75rem', color: '#374151', padding: '2px 4px' }}
                       />
                     ) : <span style={{ color: '#374151' }}>{fixMarkSchemeSum(q.markScheme, q.points)}</span>}
