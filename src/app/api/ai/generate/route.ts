@@ -998,7 +998,7 @@ REGRAS DE PRESERVAÇÃO DA ESTRUTURA:
   : 'Mantém a cotação ("points") de cada questão IGUAL à do original — a soma continua exactamente 100.'}
 • Cada questão (adaptada OU, em MS, substituída) avalia o MESMO descritor curricular da questão original — muda a forma e a exigência conforme o nível, NUNCA o tema avaliado.
 ${level === 'MS'
-  ? `• SUBSTITUIÇÃO CONTROLADA (só MS): podes SUBSTITUIR até 4 questões — e APENAS quando a adaptação por reformulação/andaimes não chega para a tornar acessível ao aluno. A questão substituta: (a) avalia o MESMO descritor de Aprendizagem Essencial; (b) mantém o mesmo "type" e a cotação da original (salvo o reajuste permitido acima); (c) NUNCA desce abaixo do nível de Bloom mínimo desse descritor — muda o contexto/abordagem, não o destino de aprendizagem (sem facilitismo). Se a reformulação for suficiente, NÃO substituas. Nunca substituas mais de 4. Não acrescentes nem reordenes.`
+  ? `• SUBSTITUIÇÃO CONTROLADA (só MS): podes SUBSTITUIR até 4 questões — e APENAS quando a adaptação por reformulação/andaimes não chega para a tornar acessível ao aluno. A questão substituta: (a) avalia o MESMO descritor de Aprendizagem Essencial; (b) mantém o mesmo "type" e a cotação da original (salvo o reajuste permitido acima); (c) NUNCA desce abaixo do nível de Bloom mínimo desse descritor — muda o contexto/abordagem, não o destino de aprendizagem (sem facilitismo). Se a reformulação for suficiente, NÃO substituas. Nunca substituas mais de 4. Não acrescentes nem reordenes. NUNCA substituas questões de associação ("matching") nem de legendar imagem ("image_label") — mantém-nas na mesma posição e com o mesmo "type"; só podes adaptar a LINGUAGEM do enunciado (a estrutura — colunas/imagem/legendas — é preservada automaticamente).`
   : '• NÃO acrescentes, removas, substituas nem reordenes questões.'}
 • Mantém o título IDÊNTICO ao original.
 • FIGURAS: quando uma questão tem "figuraExistente", mantém o enunciado coerente com ela (se referires "o gráfico"/"a tabela"/"a figura", continua a fazer sentido com esses dados) e devolve SEMPRE "figure": null — a figura real é reanexada automaticamente, NÃO a reproduzas nem a descrevas no JSON de saída.
@@ -1586,6 +1586,23 @@ Responde APENAS com este JSON:
             if (typeof s.illustration === 'string' && s.illustration) {
               q.illustration = s.illustration
               if (s.illustrationCredit) q.illustrationCredit = s.illustrationCredit
+            }
+            // ── Associação (match) e Legendar imagem (image): o conteúdo avaliado vive
+            // numa estrutura que a IA nunca viu (colunas, ou imagem base64 + marcadores)
+            // e que o template de saída não pede. Sem isto, a versão adaptada perdia as
+            // colunas/imagem e ficava "só o texto". Restaura-se a estrutura E a chave
+            // (correctAnswer) do original — a IA só adapta a LINGUAGEM do enunciado;
+            // os pares/legendas (o descritor avaliado) mantêm-se intactos. Limpa-se
+            // qualquer "options" que a IA tenha inventado para estes tipos.
+            if (s.match != null) {
+              q.match = s.match
+              if (s.correctAnswer != null) q.correctAnswer = s.correctAnswer
+              delete q.options
+            }
+            if (s.image != null) {
+              q.image = s.image
+              if (s.correctAnswer != null) q.correctAnswer = s.correctAnswer
+              delete q.options
             }
           })
         }
