@@ -937,6 +937,18 @@ function QuestionCard({
           </div>
         )}
 
+        {/* Ilustração / imagem da pergunta (upload ou pesquisa; data URL ou URL).
+            Sem isto, o aluno não via a imagem ilustrativa — só o professor a via no
+            preview e na correcção. A figura geométrica (MathFigure) é SVG à parte. */}
+        {q.illustration && (
+          <div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={q.illustration} alt="Imagem da pergunta" draggable={false}
+              className="rounded-xl max-h-80 object-contain" style={{ border: '1px solid #e2e8f0', background: '#fafafa' }} />
+            {q.illustrationCredit && <p className="text-xs mt-1" style={{ color: '#9CA3AF' }}>{q.illustrationCredit}</p>}
+          </div>
+        )}
+
         {/* Calculadora inline */}
         {q.allowCalculator && showCalc && (
           <div className="rounded-2xl overflow-hidden border" style={{ borderColor: '#e2e8f0' }}>
