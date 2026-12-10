@@ -1088,8 +1088,13 @@ function QuestionCard({
           const setLabel = (key: string, val: string) => {
             const next = { ...current }
             if (val.trim()) next[key] = val; else delete next[key]
+            // NÃO cortar o valor a cada tecla: como o input é controlado pelo valor
+            // re-analisado da resposta, o .trim() comia o espaço final e impedia
+            // legendas de mais do que uma palavra ("Horizonte O" → "HorizonteO").
+            // Guarda-se tal e qual; só a inclusão/remoção usa trim. A correcção
+            // automática normaliza espaços à parte (normBlank).
             onChange(markers
-              .map(mk => next[mk.key]?.trim() ? `${mk.key}: ${next[mk.key].trim()}` : null)
+              .map(mk => (next[mk.key] && next[mk.key].trim()) ? `${mk.key}: ${next[mk.key]}` : null)
               .filter(Boolean).join('\n'))
           }
           // Modo 'select': lista baralhada das legendas certas (semente estável = índice).
