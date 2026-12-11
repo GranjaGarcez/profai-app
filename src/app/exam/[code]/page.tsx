@@ -1056,16 +1056,25 @@ function QuestionCard({
                 {q.match.left.map(l => {
                   const sel = pairs[String(l.key).toLowerCase()] ?? ''
                   return (
-                    <div key={l.key} className="flex items-center gap-2.5 p-2.5 rounded-xl"
+                    <div key={l.key} className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-2.5 p-2.5 rounded-xl"
                       style={{ border: `1.5px solid ${sel ? '#bbf7d0' : '#e2e8f0'}`, background: sel ? '#f0fdf4' : 'white' }}>
-                      <span className="shrink-0 w-7 h-7 rounded-lg flex items-center justify-center text-xs font-black"
-                        style={{ background: '#0D1B2A', color: '#F7F3EE' }}>{l.key}</span>
-                      <span className="flex-1" style={{ color: '#0D1B2A', fontSize: fz(14), ...(legibleStyle ?? {}) }}>{l.text}</span>
+                      <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                        <span className="shrink-0 w-7 h-7 rounded-lg flex items-center justify-center text-xs font-black"
+                          style={{ background: '#0D1B2A', color: '#F7F3EE' }}>{l.key}</span>
+                        <span className="flex-1 min-w-0" style={{ color: '#0D1B2A', fontSize: fz(14), ...(legibleStyle ?? {}) }}>{l.text}</span>
+                      </div>
+                      {/* O aluno escolhe directamente o TEXTO da Coluna B (sem decorar a
+                          letra). O value continua a ser a letra → a correcção e o formato
+                          "1-b,2-a" ficam exactamente iguais. */}
                       <select value={sel.toUpperCase()} onChange={e => setPair(String(l.key), e.target.value)}
-                        className="shrink-0 px-2 py-1.5 rounded-lg border text-sm font-bold"
-                        style={{ borderColor: '#00B4D8', color: '#0369a1', background: 'white', minWidth: 64 }}>
-                        <option value="">—</option>
-                        {q.match!.right.map(r => <option key={r.key} value={String(r.key).toUpperCase()}>{String(r.key).toUpperCase()}</option>)}
+                        className="w-full sm:w-auto sm:shrink-0 px-2.5 py-2 rounded-lg border text-sm font-medium"
+                        style={{ borderColor: '#00B4D8', color: '#0369a1', background: 'white', minWidth: 140, maxWidth: '100%' }}>
+                        <option value="">— escolhe —</option>
+                        {q.match!.right.map(r => (
+                          <option key={r.key} value={String(r.key).toUpperCase()}>
+                            {String(r.text ?? '').trim() ? r.text : String(r.key).toUpperCase()}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   )
