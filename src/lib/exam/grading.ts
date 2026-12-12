@@ -35,6 +35,35 @@ function gradeObjective(q: Question, rawAnswer: string): GradingDetail {
   }
 }
 
+// ── Correcção automática V/F com VÁRIAS afirmações (statements[]) ──────────────
+// Objectiva, com crédito PARCIAL: cada afirmação certa vale a SUA cotação. Lê o
+// gabarito de `q.statements` e a resposta do aluno em "1-V,2-F,3-V".
+function normVF(x: string | undefined): string {
+  const u = String(x ?? '').trim().toUpperCase()
+  if (['V', 'VERDADEIRO', 'TRUE', 'T'].includes(u)) return 'V'
+  if (['F', 'FALSO', 'FALSE'].includes(u)) return 'F'
+  return u
+}
+function gradeTrueFalseMulti(q: Question, rawAnswer: string): GradingDetail {
+  const sts = q.statements ?? []
+  const given = parseMatchPairs(rawAnswer)                        // {"1":"v","2":"f",…}
+  let score = 0, ok = 0
+  for (const s of sts) {
+    const g = normVF(given[String(s.key).toLowerCase()])
+    if (g && g === normVF(s.answer)) { score += Number(s.points) || 0; ok++ }
+  }
+  const max = q.points
+  score = Math.min(max, Math.round(score * 100) / 100)
+  const gabarito = sts.map(s => `${s.key}) ${normVF(s.answer)}`).join(', ')
+  return {
+    score, max,
+    feedback: ok === sts.length
+      ? 'Correcto.'
+      : `${ok} de ${sts.length} afirmações certas. Correcto: ${gabarito}`,
+    auto: true,
+  }
+}
+
 // ── Correcção automática ASSOCIAÇÃO (matching) ────────────────────────────────
 // Objectiva, com crédito PARCIAL: cada par certo vale points/nLeft. Lê o gabarito do
 // `correctAnswer` ("1-c,2-a,3-b,4-d") e a resposta do aluno no mesmo formato.
@@ -383,7 +412,9 @@ export async function gradeSubmission(
     const calcHistory = answers[calcKey] ?? undefined
 
     if (q.type === 'multiple_choice' || q.type === 'true_false') {
-      details[key] = gradeObjective(q, raw)
+      details[key] = (q.type === 'true_false' && (q.statements?.length ?? 0) >= 2)
+        ? gradeTrueFalseMulti(q, raw)
+        : gradeObjective(q, raw)
     } else if (q.type === 'matching') {
       details[key] = gradeMatching(q, raw)
     } else if (q.type === 'image_label') {
@@ -434,7 +465,9 @@ export async function regradeSubmissionSelective(
     const raw = answers[key] ?? ''
     const calcHistory = answers[`calc_${key}`] ?? undefined
     if (q.type === 'multiple_choice' || q.type === 'true_false') {
-      details[key] = gradeObjective(q, raw)
+      details[key] = (q.type === 'true_false' && (q.statements?.length ?? 0) >= 2)
+        ? gradeTrueFalseMulti(q, raw)
+        : gradeObjective(q, raw)
     } else if (q.type === 'matching') {
       details[key] = gradeMatching(q, raw)
     } else if (q.type === 'image_label') {

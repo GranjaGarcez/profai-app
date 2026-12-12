@@ -29,8 +29,11 @@ interface Question {
   // Legendar imagem (type='image_label'): imagem + marcadores numerados (x/y em %); cada um com a legenda correcta.
   // Modo 'select' = o aluno escolhe de uma lista; 'write' = escreve. Espelho do gabarito em correctAnswer ("1: aorta\n2: …").
   image?: { src: string; markers: Array<{ key: string; x: number; y: number; label: string }>; mode?: 'select' | 'write' }
+  // V/F com várias afirmações: o aluno classifica V/F cada uma (6.1, 6.2…); gabarito-espelho em correctAnswer ("1-V,2-F,…").
+  statements?: Array<{ key: string; text: string; answer: 'V' | 'F'; points: number }>
   _bankId?: string   // ID no banco — presente quando a questão foi guardada/veio do banco
   _criteriaStale?: boolean   // interno: enunciado/opções/resposta editados → corrigenda pode estar desactualizada. Persiste no conteúdo (aviso sobrevive a recargas); removido do snapshot do exame em launch/route.ts
+  _criteriaHistory?: Array<{ at: string; correctAnswer?: string; markScheme?: string; bloomLevel?: string; text?: string }>   // histórico reversível (ex.: antes de dividir V/F em subquestões)
   illustration?: string   // data URL base64 (IA) ou URL real — ilustração gerada/pesquisada no Estúdio de Imagens
   illustrationCredit?: string   // atribuição obrigatória quando a imagem vem de pesquisa (Wikimedia Commons)
 }
@@ -172,7 +175,9 @@ async function fileToImageDataUrl(file: File, maxDim = 1000): Promise<string> {
 // Conservador de propósito — só dispara em V/F com 2+ veredictos (Verdadeiro/Falso) nos
 // critérios que NÃO aparecem no enunciado. Nunca marca rubricas de parcelas (Dados/
 // Fórmula/Cálculo…) de questões abertas, que também são numeradas mas estão correctas.
-function incompleteReason(q: { type?: string; text?: string; markScheme?: string; options?: string[]; match?: unknown; image?: { src?: string; markers?: Array<{ label?: string }> } }): string | null {
+function incompleteReason(q: { type?: string; text?: string; markScheme?: string; options?: string[]; match?: unknown; image?: { src?: string; markers?: Array<{ label?: string }> }; statements?: unknown[] }): string | null {
+  // V/F já dividida em subquestões (afirmações estruturadas) → completa por construção.
+  if (q.type === 'true_false' && Array.isArray(q.statements) && q.statements.length >= 2) return null
   const text = String(q.text ?? '')
   const ms = String(q.markScheme ?? '')
   const low = text.toLowerCase()
@@ -672,6 +677,7 @@ export default function TestPreview({
   const [regeneratingFigureIdx, setRegeneratingFigureIdx] = useState<number | null>(null)
   const [refreshingCriteriaIdx, setRefreshingCriteriaIdx] = useState<number | null>(null)
   const [splittingIdx, setSplittingIdx] = useState<number | null>(null)
+  const [splittingTFIdx, setSplittingTFIdx] = useState<number | null>(null)
   const [showSchoolModal, setShowSchoolModal] = useState(false)
   const [showLauncher, setShowLauncher] = useState(false)
   const [showStaleGuard, setShowStaleGuard] = useState(false)
@@ -724,6 +730,19 @@ export default function TestPreview({
         target._criteriaStale = true
       }
       return { ...t, groups }
+    }); markDirty()
+  }, [markDirty])
+  // V/F com várias afirmações: ao editar as afirmações, mantém o gabarito-espelho
+  // (correctAnswer "1-V,2-F,…") e a cotação total da questão em sincronia.
+  const updateStatements = useCallback((gi: number, qi: number, sts: Array<{ key: string; text: string; answer: 'V' | 'F'; points: number }>) => {
+    setEditableTest(t => {
+      const groups = deepClone(t.groups ?? [])
+      const tq = groups[gi].questions[qi] as unknown as Record<string, unknown>
+      tq.statements = sts
+      tq.correctAnswer = sts.map(s => `${s.key}-${s.answer}`).join(',')
+      tq.points = sts.reduce((a, s) => a + (Number(s.points) || 0), 0)
+      groups[gi].totalPoints = groups[gi].questions.reduce((s, q) => s + (q.points ?? 0), 0)
+      return { ...t, groups, totalPoints: groups.reduce((s, g) => s + (g.totalPoints ?? 0), 0) }
     }); markDirty()
   }, [markDirty])
   const updateOption = useCallback((gi: number, qi: number, oi: number, val: string) => {
@@ -1116,6 +1135,49 @@ export default function TestPreview({
       markDirty()
     } finally {
       setSplittingIdx(null)
+    }
+  }, [editableTest, markDirty])
+
+  const handleSplitTF = useCallback(async (gi: number, qi: number) => {
+    const globalIdx = (editableTest.groups ?? [])
+      .slice(0, gi).flatMap(g => g.questions).length + qi
+    setSplittingTFIdx(globalIdx)
+    try {
+      const q = (editableTest.groups ?? [])[gi].questions[qi]
+      const res = await fetch('/api/ai/split-tf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subject:    editableTest.subject,
+          yearLevel:  editableTest.yearLevel,
+          topic:      editableTest.topic,
+          points:     q.points,
+          text:       q.text,
+          markScheme: q.markScheme ?? null,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok || !data.question || !Array.isArray(data.question.statements)) return
+      setEditableTest(t => {
+        const groups = deepClone(t.groups ?? [])
+        const tq = groups[gi].questions[qi] as unknown as Record<string, unknown>
+        // Guarda o original (reversível) antes de reestruturar.
+        const hist = Array.isArray(tq._criteriaHistory) ? tq._criteriaHistory as unknown[] : []
+        hist.push({ at: new Date().toISOString(), correctAnswer: String(tq.correctAnswer ?? ''), markScheme: tq.markScheme as string | undefined, bloomLevel: tq.bloomLevel as string | undefined, text: String(tq.text ?? '') })
+        tq._criteriaHistory = hist
+        tq.text = data.question.text
+        tq.statements = data.question.statements
+        tq.correctAnswer = data.question.correctAnswer
+        tq.points = Number(data.question.points) || tq.points
+        if (data.question.markScheme) tq.markScheme = data.question.markScheme
+        if (data.question.bloomLevel) tq.bloomLevel = data.question.bloomLevel
+        tq._criteriaStale = false
+        groups[gi].totalPoints = groups[gi].questions.reduce((s, q) => s + (q.points ?? 0), 0)
+        return { ...t, groups, totalPoints: groups.reduce((s, g) => s + (g.totalPoints ?? 0), 0) }
+      })
+      markDirty()
+    } finally {
+      setSplittingTFIdx(null)
     }
   }, [editableTest, markDirty])
 
@@ -1707,6 +1769,7 @@ export default function TestPreview({
                       onChangeOption={(oi, v) => updateOption(gi, qi, oi, v)}
                       onChangeMatch={(m, ca) => { updateQuestion(gi, qi, 'match', m); if (ca !== undefined) updateQuestion(gi, qi, 'correctAnswer', ca) }}
                       onChangeImage={(im, ca) => { updateQuestion(gi, qi, 'image', im); if (ca !== undefined) updateQuestion(gi, qi, 'correctAnswer', ca) }}
+                      onChangeStatements={sts => updateStatements(gi, qi, sts)}
                       onChangeCalculator={(v: boolean) => updateQuestion(gi, qi, 'allowCalculator' as keyof Question, v)}
                       onDuplicate={() => duplicateQuestion(gi, qi)}
                       onDelete={group.questions.length > 1 ? () => deleteQuestion(gi, qi) : undefined}
@@ -1729,6 +1792,8 @@ export default function TestPreview({
                       isRegeneratingFigure={regeneratingFigureIdx === gIdx}
                       onSplitAlineas={() => handleSplitAlineas(gi, qi)}
                       isSplitting={splittingIdx === gIdx}
+                      onSplitTF={() => handleSplitTF(gi, qi)}
+                      isSplittingTF={splittingTFIdx === gIdx}
                     />
                   )
                 })}
@@ -1998,6 +2063,9 @@ interface QuestionBlockProps {
   isRegeneratingFigure?: boolean
   onSplitAlineas?: () => void
   isSplitting?: boolean
+  onChangeStatements?: (sts: Array<{ key: string; text: string; answer: 'V' | 'F'; points: number }>) => void
+  onSplitTF?: () => void
+  isSplittingTF?: boolean
 }
 
 function QuestionBlock({
@@ -2005,10 +2073,18 @@ function QuestionBlock({
   onChangeText, onChangeAnswer, onChangePoints, onChangeMarkScheme, onChangeOption, onChangeMatch, onChangeImage, onChangeCalculator,
   onDelete, onDuplicate, onMoveUp, onMoveDown, onRegenerate, isRegenerating, onRefreshCriteria, isRefreshingCriteria, onIllustrate, onUploadImage, onRemoveIllustration,
   onRegenerateFigure, isRegeneratingFigure, onSplitAlineas, isSplitting,
+  onChangeStatements, onSplitTF, isSplittingTF,
 }: QuestionBlockProps) {
   const answerLines = ANSWER_LINES[q.type] ?? 0
-  const isMulti = q.type === 'multiple_choice' || q.type === 'true_false'
+  const hasStatements = q.type === 'true_false' && (q.statements?.length ?? 0) >= 2
+  const isMulti = q.type === 'multiple_choice' || (q.type === 'true_false' && !hasStatements)
   const canSplit = q.type === 'long_answer' || q.type === 'short_answer'
+  // Mostra "Dividir em subquestões (V/F)" numa V/F ainda não dividida cujo enunciado
+  // (ou critérios) enumere 2+ afirmações — o caso de várias afirmações numa só resposta.
+  const canSplitTF = q.type === 'true_false' && !hasStatements && (() => {
+    const count = (s: string) => { const set = new Set<string>(); for (const m of String(s ?? '').matchAll(/(?:^|[\s;([])([1-9])[.)]\s/g)) set.add(m[1]); return set.size }
+    return count(q.text) >= 2 || count(q.markScheme ?? '') >= 2
+  })()
 
   return (
     <div className="question-block">
@@ -2302,8 +2378,70 @@ function QuestionBlock({
             </div>
           )}
 
-          {/* ── Verdadeiro / Falso ── */}
-          {q.type === 'true_false' && (
+          {/* ── Verdadeiro / Falso com VÁRIAS afirmações (6.1, 6.2…) ── */}
+          {q.type === 'true_false' && hasStatements && (
+            <div className="mt-3 space-y-2">
+              {q.statements!.map((s, i) => (
+                <div key={s.key} className="rounded-lg p-2.5" style={{ border: '1px solid #e2e8f0', background: editing ? '#fafbfc' : 'white' }}>
+                  <div className="flex items-start gap-2">
+                    <span className="shrink-0 h-6 px-1.5 rounded-md flex items-center justify-center text-xs font-black tabular-nums"
+                      style={{ background: '#0D1B2A', color: '#F7F3EE' }}>{globalIndex}.{i + 1}</span>
+                    {editing ? (
+                      <textarea value={s.text}
+                        onChange={e => onChangeStatements?.(q.statements!.map((x, j) => j === i ? { ...x, text: e.target.value } : x))}
+                        rows={2} placeholder="afirmação a classificar"
+                        className="flex-1 min-w-0 resize-none"
+                        style={{ background: 'transparent', outline: 'none', borderBottom: '1.5px dashed #00B4D8', fontSize: '0.85rem', color: '#0D1B2A', lineHeight: 1.5 }} />
+                    ) : (
+                      <span className="flex-1 text-sm" style={{ color: '#0D1B2A', lineHeight: 1.6 }}>{s.text}</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-4 mt-2 pl-8">
+                    {(['V', 'F'] as const).map(v => {
+                      const on = s.answer === v
+                      const label = v === 'V' ? 'Verdadeiro' : 'Falso'
+                      return editing ? (
+                        <button key={v}
+                          onClick={() => onChangeStatements?.(q.statements!.map((x, j) => j === i ? { ...x, answer: v } : x))}
+                          className="text-xs font-bold px-2.5 py-1 rounded-md border"
+                          style={{ borderColor: on ? '#00B4D8' : '#e2e8f0', background: on ? '#e0f7fc' : 'white', color: on ? '#0369a1' : '#9CA3AF' }}>
+                          {label}{on ? ' ✓' : ''}
+                        </button>
+                      ) : (
+                        <span key={v} className="flex items-center gap-1.5">
+                          <span className="w-4 h-4 rounded-full border-2 shrink-0" style={{ borderColor: '#0D1B2A50' }} />
+                          <span className="text-sm font-medium" style={{ color: '#374151' }}>{label}</span>
+                          {on && <span className="no-print text-xs font-bold" style={{ color: '#059669' }}>✓</span>}
+                        </span>
+                      )
+                    })}
+                    {editing && (
+                      <span className="ml-auto flex items-center gap-1 text-xs" style={{ color: '#64748b' }}>
+                        <input type="number" min={0} value={s.points}
+                          onChange={e => onChangeStatements?.(q.statements!.map((x, j) => j === i ? { ...x, points: Number(e.target.value) || 0 } : x))}
+                          className="w-12 text-center rounded-md border px-1 py-0.5 tabular-nums"
+                          style={{ borderColor: '#e2e8f0', color: '#C8A84B', fontWeight: 800 }} />
+                        pt
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {editing && (
+                <div className="flex gap-3 no-print">
+                  <button onClick={() => onChangeStatements?.([...q.statements!, { key: String(q.statements!.length + 1), text: '', answer: 'V', points: 1 }])}
+                    className="text-xs font-semibold" style={{ color: '#00B4D8' }}>+ afirmação</button>
+                  {q.statements!.length > 2 && (
+                    <button onClick={() => onChangeStatements?.(q.statements!.slice(0, -1).map((x, j) => ({ ...x, key: String(j + 1) })))}
+                      className="text-xs font-semibold" style={{ color: '#ef4444' }}>− afirmação</button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── Verdadeiro / Falso (afirmação única) ── */}
+          {q.type === 'true_false' && !hasStatements && (
             <div className="mt-3 flex gap-8">
               {['Verdadeiro', 'Falso'].map(opt => {
                 const val = opt.charAt(0)
@@ -2540,6 +2678,18 @@ function QuestionBlock({
                   className="text-xs font-semibold px-2.5 py-1 rounded-md border disabled:opacity-50"
                   style={{ borderColor: '#C8A84B', color: '#92400e', background: '#fdf6e3' }}>
                   {isSplitting ? 'A dividir…' : '➗ Dividir em alíneas'}
+                </button>
+              </div>
+            )}
+            {editing && canSplitTF && onSplitTF && (
+              <div className="mb-2">
+                <button
+                  onClick={onSplitTF}
+                  disabled={isSplittingTF}
+                  title="Separa as várias afirmações numa subquestão V/F cada (6.1, 6.2…), com cotação parcial — continua a ser uma questão. Revê antes de gravar."
+                  className="text-xs font-semibold px-2.5 py-1 rounded-md border disabled:opacity-50"
+                  style={{ borderColor: '#C8A84B', color: '#92400e', background: '#fdf6e3' }}>
+                  {isSplittingTF ? 'A dividir…' : '➗ Dividir em subquestões (V/F)'}
                 </button>
               </div>
             )}

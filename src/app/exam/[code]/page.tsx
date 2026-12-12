@@ -781,6 +781,61 @@ export default function ExamPage() {
   )
 }
 
+// ── Alíneas (resposta aberta estruturada a) b) c)) ─────────────────────────────
+// Uma questão de resposta aberta pode ter o enunciado dividido em alíneas "a) … b) …".
+// Nesse caso mostramos um campo por alínea, mas guardamos UMA só resposta no formato
+// "a) … b) … c) …" (igual ao da resposta-modelo e dos critérios), para não mexer na
+// submissão nem na correcção por IA.
+
+// Lê do enunciado as alíneas no início de linha (a), b), c)…), aceitando só a sequência
+// consecutiva a partir de "a)". Devolve [] se não houver pelo menos duas.
+function parseAlineaKeys(text: string): string[] {
+  const found = new Set<string>()
+  const re = /(?:^|\n)[ \t]*([a-z])\)[ \t]/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(String(text ?? ''))) !== null) found.add(m[1].toLowerCase())
+  const keys: string[] = []
+  for (let i = 0; i < 12; i++) {
+    const k = String.fromCharCode(97 + i) // a, b, c…
+    if (found.has(k)) keys.push(k); else break
+  }
+  return keys.length >= 2 ? keys : []
+}
+
+// Reparte a resposta guardada ("a) … b) …") pelos campos das alíneas. Sem rótulos
+// (resposta antiga ou ainda em branco) → tudo na 1.ª alínea; nunca perde texto.
+function parseAlineaAnswer(answer: string, keys: string[]): Record<string, string> {
+  if (keys.length === 0) return { _: String(answer ?? '') }
+  const out: Record<string, string> = {}
+  keys.forEach(k => { out[k] = '' })
+  const a = String(answer ?? '')
+  if (!a.trim()) return out
+  const marks: Array<{ key: string; start: number; after: number }> = []
+  let from = 0
+  for (const k of keys) {
+    const re = new RegExp(`(?:^|\\n)[ \\t]*${k}\\)[ \\t]?`, 'i')
+    const m = a.slice(from).match(re)
+    if (!m || m.index == null) { marks.length = 0; break }
+    const start = from + m.index
+    const after = from + m.index + m[0].length
+    marks.push({ key: k, start, after })
+    from = after
+  }
+  if (marks.length !== keys.length) { out[keys[0]] = a.trim(); return out }
+  for (let i = 0; i < marks.length; i++) {
+    const end = i + 1 < marks.length ? marks[i + 1].start : a.length
+    out[marks[i].key] = a.slice(marks[i].after, end).trim()
+  }
+  return out
+}
+
+// Junta os campos numa só resposta "a) … b) … c) …". Tudo vazio → "" (não respondida).
+function serializeAlineas(subs: Record<string, string>, keys: string[]): string {
+  if (keys.length === 0) return subs._ ?? ''
+  if (!keys.some(k => (subs[k] ?? '').trim())) return ''
+  return keys.map(k => `${k}) ${(subs[k] ?? '').trim()}`).join('\n')
+}
+
 // ── Cartão de questão ──────────────────────────────────────────────────────────
 function QuestionCard({
   q, n, total, answer, onChange, onCalcEntry, tText, tOptions, fontScale = 1, legible = false, allowAids = false,
@@ -808,13 +863,59 @@ function QuestionCard({
     const ok = speak(parts.join('. '))
     if (ok) { setSpeaking(true); setTimeout(() => setSpeaking(false), 1500) }
   }
-  // Ditado por voz (speech-to-text) — acrescenta o texto reconhecido à resposta.
+  // Alíneas: um campo por alínea (só resposta aberta curta/longa com a) b) … no enunciado).
+  const alineaKeys = (q.type === 'short_answer' || q.type === 'long_answer') ? parseAlineaKeys(q.text) : []
+  const hasAlineas = alineaKeys.length >= 2
+  const [subs, setSubs] = useState<Record<string, string>>(() => parseAlineaAnswer(answer, hasAlineas ? alineaKeys : []))
+  const subsRef = useRef(subs); subsRef.current = subs
+  const lastSerializedRef = useRef<string>(answer)
+  const alineaFieldRefs = useRef<Record<string, HTMLTextAreaElement | null>>({})
+  const activeFieldRef = useRef<string>(alineaKeys[0] ?? '')
+
+  // Resposta mudou por fora (retoma de rascunho, troca de língua) → re-reparte pelos campos.
+  useEffect(() => {
+    if (!hasAlineas) return
+    if (answer !== lastSerializedRef.current) {
+      setSubs(parseAlineaAnswer(answer, alineaKeys))
+      lastSerializedRef.current = answer
+    }
+  }, [answer, hasAlineas]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const applySubs = useCallback((next: Record<string, string>) => {
+    setSubs(next)
+    const s = serializeAlineas(next, alineaKeys)
+    lastSerializedRef.current = s
+    onChange(s)
+  }, [alineaKeys, onChange]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const insertIntoActiveAlinea = useCallback((sym: string) => {
+    const k = activeFieldRef.current || alineaKeys[0]
+    const ta = alineaFieldRefs.current[k]
+    const cur = subsRef.current[k] ?? ''
+    if (!ta) { applySubs({ ...subsRef.current, [k]: cur + sym }); return }
+    const start = ta.selectionStart, end = ta.selectionEnd
+    const nv = cur.slice(0, start) + sym + cur.slice(end)
+    applySubs({ ...subsRef.current, [k]: nv })
+    const pos = start + sym.length
+    requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(pos, pos) })
+  }, [alineaKeys, applySubs])
+
+  // Ditado por voz (speech-to-text) — acrescenta o texto reconhecido à resposta
+  // (à alínea activa, quando há alíneas).
   const [listening, setListening] = useState(false)
   const stopDictRef = useRef<(() => void) | null>(null)
   function toggleDictation() {
     if (listening) { stopDictRef.current?.(); setListening(false); return }
     const stop = startDictation(
-      (t) => onChange((answer.trim() ? answer.trim() + ' ' : '') + t),
+      (t) => {
+        if (hasAlineas) {
+          const k = activeFieldRef.current || alineaKeys[0]
+          const cur = subsRef.current[k] ?? ''
+          applySubs({ ...subsRef.current, [k]: (cur.trim() ? cur.trim() + ' ' : '') + t })
+        } else {
+          onChange((answer.trim() ? answer.trim() + ' ' : '') + t)
+        }
+      },
       () => { setListening(false); stopDictRef.current = null },
     )
     if (stop) { stopDictRef.current = stop; setListening(true) }
@@ -837,6 +938,7 @@ function QuestionCard({
   const hasAnswer = answer.trim().length > 0
 
   const insertSymbol = useCallback((sym: string) => {
+    if (hasAlineas) { insertIntoActiveAlinea(sym); return }
     const ta = textareaRef.current
     if (!ta) { onChange(answer + sym); return }
     const start = ta.selectionStart, end = ta.selectionEnd
@@ -844,7 +946,7 @@ function QuestionCard({
     onChange(newValue)
     const newPos = start + sym.length
     requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(newPos, newPos) })
-  }, [answer, onChange])
+  }, [answer, onChange, hasAlineas, insertIntoActiveAlinea])
 
   const insertFraction = useCallback(() => {
     insertSymbol(`(${fracNum.trim() || '1'}/${fracDen.trim() || '2'})`)
@@ -1243,25 +1345,59 @@ function QuestionCard({
               </div>
             )}
 
-            {/* Textarea */}
-            <textarea
-              ref={textareaRef} value={answer} onChange={e => onChange(e.target.value)}
-              data-qkey={String(q.index)}
-              rows={q.type === 'long_answer' ? 8 : 4}
-              placeholder="Escreve a tua resposta aqui..."
-              className="w-full px-4 py-3 rounded-xl resize-none transition-all"
-              style={{
-                border: `1.5px solid ${answer.trim() ? '#bbf7d0' : '#e2e8f0'}`,
-                outline: 'none',
-                lineHeight: 1.75,
-                color: '#0D1B2A',
-                background: 'white',
-                fontSize: fz(14),
-                ...(legibleStyle ?? {}),
-              }}
-              onFocus={e => (e.target.style.borderColor = '#00B4D8')}
-              onBlur={e => (e.target.style.borderColor = answer.trim() ? '#bbf7d0' : '#e2e8f0')}
-            />
+            {/* Resposta: um campo por alínea (a) b) c)…) ou um campo único */}
+            {hasAlineas ? (
+              <div className="space-y-2">
+                {alineaKeys.map(k => {
+                  const val = subs[k] ?? ''
+                  return (
+                    <div key={k} className="flex items-start gap-2">
+                      <span className="shrink-0 mt-2 w-7 h-7 rounded-lg flex items-center justify-center text-xs font-black"
+                        style={{ background: '#0D1B2A', color: '#F7F3EE' }}>{k})</span>
+                      <textarea
+                        ref={el => { alineaFieldRefs.current[k] = el }}
+                        value={val}
+                        onChange={e => applySubs({ ...subsRef.current, [k]: e.target.value })}
+                        onFocus={e => { activeFieldRef.current = k; e.target.style.borderColor = '#00B4D8' }}
+                        onBlur={e => (e.target.style.borderColor = val.trim() ? '#bbf7d0' : '#e2e8f0')}
+                        data-qkey={`${q.index}:${k}`}
+                        rows={q.type === 'long_answer' ? 4 : 2}
+                        placeholder={`resposta à alínea ${k})…`}
+                        className="flex-1 min-w-0 px-4 py-2.5 rounded-xl resize-none transition-all"
+                        style={{
+                          border: `1.5px solid ${val.trim() ? '#bbf7d0' : '#e2e8f0'}`,
+                          outline: 'none',
+                          lineHeight: 1.75,
+                          color: '#0D1B2A',
+                          background: 'white',
+                          fontSize: fz(14),
+                          ...(legibleStyle ?? {}),
+                        }}
+                      />
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <textarea
+                ref={textareaRef} value={answer} onChange={e => onChange(e.target.value)}
+                data-qkey={String(q.index)}
+                rows={q.type === 'long_answer' ? 8 : 4}
+                placeholder="Escreve a tua resposta aqui..."
+                className="w-full px-4 py-3 rounded-xl resize-none transition-all"
+                style={{
+                  border: `1.5px solid ${answer.trim() ? '#bbf7d0' : '#e2e8f0'}`,
+                  outline: 'none',
+                  lineHeight: 1.75,
+                  color: '#0D1B2A',
+                  background: 'white',
+                  fontSize: fz(14),
+                  ...(legibleStyle ?? {}),
+                }}
+                onFocus={e => (e.target.style.borderColor = '#00B4D8')}
+                onBlur={e => (e.target.style.borderColor = answer.trim() ? '#bbf7d0' : '#e2e8f0')}
+              />
+            )}
           </div>
         )}
       </div>

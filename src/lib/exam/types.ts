@@ -32,6 +32,11 @@ export interface Question {
     markers: Array<{ key: string; x: number; y: number; label: string }>
     mode?: 'select' | 'write'
   }
+  // Questão VERDADEIRO/FALSO com VÁRIAS afirmações (aditivo; opcional). Quando presente
+  // (≥2), o aluno classifica V/F CADA afirmação, numeradas sob a questão-mãe (6.1, 6.2…).
+  // Cada afirmação tem a sua resposta e cotação parcial; a correcção é determinística com
+  // crédito parcial. O gabarito espelha-se também em `correctAnswer` como "1-V,2-F,3-V".
+  statements?: Array<{ key: string; text: string; answer: 'V' | 'F'; points: number }>
   allowCalculator?: boolean   // IA define; professor pode sobrepor
   illustration?: string       // imagem/ilustração (data URL base64 ou URL) — Estúdio de Imagens / upload
   illustrationCredit?: string // atribuição (quando vem de pesquisa, ex.: Wikimedia)
