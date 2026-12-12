@@ -31,6 +31,8 @@ interface Question {
   image?: { src: string; markers: Array<{ key: string; x: number; y: number; label: string }>; mode?: 'select' | 'write' }
   // V/F com várias afirmações: o aluno classifica V/F cada uma (6.1, 6.2…); gabarito-espelho em correctAnswer ("1-V,2-F,…").
   statements?: Array<{ key: string; text: string; answer: 'V' | 'F'; points: number }>
+  // Grelha/tabela (type='grid'): matriz linhas × colunas; o aluno marca células (X). mode: 'cell' (vários X) / 'row' (um por linha) / 'column' (um por coluna); gabarito em correct ("linha-coluna", 0-based).
+  grid?: { rows: string[]; columns: string[]; mode: 'cell' | 'row' | 'column'; correct: string[] }
   _bankId?: string   // ID no banco — presente quando a questão foi guardada/veio do banco
   _criteriaStale?: boolean   // interno: enunciado/opções/resposta editados → corrigenda pode estar desactualizada. Persiste no conteúdo (aviso sobrevive a recargas); removido do snapshot do exame em launch/route.ts
   _criteriaHistory?: Array<{ at: string; correctAnswer?: string; markScheme?: string; bloomLevel?: string; text?: string }>   // histórico reversível (ex.: antes de dividir V/F em subquestões)
@@ -94,11 +96,12 @@ const TYPE_LABEL: Record<string, string> = {
   short_answer: 'Resposta curta',
   long_answer: 'Resposta longa',
   fill_blank: 'Completar espaços',
+  grid: 'Grelha / tabela',
 }
 
 // Linhas de resposta por tipo (altura em px cada uma)
 const ANSWER_LINES: Record<string, number> = {
-  short_answer: 5, long_answer: 12, fill_blank: 3, true_false: 0,
+  short_answer: 5, long_answer: 12, fill_blank: 3, true_false: 0, grid: 0,
 }
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E']
@@ -175,9 +178,16 @@ async function fileToImageDataUrl(file: File, maxDim = 1000): Promise<string> {
 // Conservador de propósito — só dispara em V/F com 2+ veredictos (Verdadeiro/Falso) nos
 // critérios que NÃO aparecem no enunciado. Nunca marca rubricas de parcelas (Dados/
 // Fórmula/Cálculo…) de questões abertas, que também são numeradas mas estão correctas.
-function incompleteReason(q: { type?: string; text?: string; markScheme?: string; options?: string[]; match?: unknown; image?: { src?: string; markers?: Array<{ label?: string }> }; statements?: unknown[] }): string | null {
+function incompleteReason(q: { type?: string; text?: string; markScheme?: string; options?: string[]; match?: unknown; image?: { src?: string; markers?: Array<{ label?: string }> }; statements?: unknown[]; grid?: { rows?: string[]; columns?: string[]; correct?: string[] } }): string | null {
   // V/F já dividida em subquestões (afirmações estruturadas) → completa por construção.
   if (q.type === 'true_false' && Array.isArray(q.statements) && q.statements.length >= 2) return null
+  // Grelha/tabela: precisa de linhas, colunas e pelo menos uma célula no gabarito.
+  if (q.type === 'grid') {
+    const g = q.grid
+    if (!g || !(g.rows?.length) || !(g.columns?.length)) return 'Grelha ainda sem linhas ou colunas. Define os rótulos da tabela.'
+    if (!(g.correct?.length)) return 'Grelha sem gabarito. Assinala a verde as células correctas (clica nas células em modo edição).'
+    return null
+  }
   const text = String(q.text ?? '')
   const ms = String(q.markScheme ?? '')
   const low = text.toLowerCase()
@@ -745,6 +755,16 @@ export default function TestPreview({
       return { ...t, groups, totalPoints: groups.reduce((s, g) => s + (g.totalPoints ?? 0), 0) }
     }); markDirty()
   }, [markDirty])
+  const updateGrid = useCallback((gi: number, qi: number, grid: NonNullable<Question['grid']>) => {
+    setEditableTest(t => {
+      const groups = deepClone(t.groups ?? [])
+      const tq = groups[gi].questions[qi] as unknown as Record<string, unknown>
+      tq.grid = grid
+      // Gabarito-espelho em correctAnswer (coerência com os outros tipos; a correcção lê grid.correct)
+      tq.correctAnswer = (grid.correct ?? []).join(',')
+      return { ...t, groups }
+    }); markDirty()
+  }, [markDirty])
   const updateOption = useCallback((gi: number, qi: number, oi: number, val: string) => {
     setEditableTest(t => {
       const groups = deepClone(t.groups ?? [])
@@ -805,6 +825,12 @@ export default function TestPreview({
         base.image = { src: '', markers: [], mode: 'select' }
         base.correctAnswer = ''
         base.markScheme = 'Legendagem objectiva — cada legenda correcta vale a sua parte da cotação (crédito parcial).'
+      }
+      if (type === 'grid') {
+        base.text = 'Completa a tabela, assinalando com X as células correctas.'
+        base.grid = { rows: ['Linha 1', 'Linha 2'], columns: ['Coluna 1', 'Coluna 2', 'Coluna 3'], mode: 'cell', correct: [] }
+        base.correctAnswer = ''
+        base.markScheme = 'Grelha objectiva — cada célula correcta vale a sua parte da cotação (crédito parcial).'
       }
       groups[gi].questions.push(base)
       groups[gi].totalPoints = groups[gi].questions.reduce((s, q) => s + (q.points ?? 0), 0)
@@ -1770,6 +1796,7 @@ export default function TestPreview({
                       onChangeMatch={(m, ca) => { updateQuestion(gi, qi, 'match', m); if (ca !== undefined) updateQuestion(gi, qi, 'correctAnswer', ca) }}
                       onChangeImage={(im, ca) => { updateQuestion(gi, qi, 'image', im); if (ca !== undefined) updateQuestion(gi, qi, 'correctAnswer', ca) }}
                       onChangeStatements={sts => updateStatements(gi, qi, sts)}
+                      onChangeGrid={grid => updateGrid(gi, qi, grid)}
                       onChangeCalculator={(v: boolean) => updateQuestion(gi, qi, 'allowCalculator' as keyof Question, v)}
                       onDuplicate={() => duplicateQuestion(gi, qi)}
                       onDelete={group.questions.length > 1 ? () => deleteQuestion(gi, qi) : undefined}
@@ -1828,6 +1855,13 @@ export default function TestPreview({
                         className="text-xs font-medium px-3 py-1.5 rounded-lg border transition-colors"
                         style={{ borderColor: '#C8A84B', color: '#92400e', background: '#fdf6e3' }}>
                         🖼️ Legendar imagem
+                      </button>
+                      <button
+                        onClick={() => { setAddMenuGi(null); addQuestion(gi, 'grid') }}
+                        title="Questão de grelha/tabela — defines linhas e colunas e marcas as células correctas; o aluno assinala com X; correcção automática"
+                        className="text-xs font-medium px-3 py-1.5 rounded-lg border transition-colors"
+                        style={{ borderColor: '#C8A84B', color: '#92400e', background: '#fdf6e3' }}>
+                        ▦ Grelha / tabela
                       </button>
                       <button
                         onClick={() => { setAddMenuGi(null); setBankPickerGi(gi) }}
@@ -2064,6 +2098,7 @@ interface QuestionBlockProps {
   onSplitAlineas?: () => void
   isSplitting?: boolean
   onChangeStatements?: (sts: Array<{ key: string; text: string; answer: 'V' | 'F'; points: number }>) => void
+  onChangeGrid?: (grid: NonNullable<Question['grid']>) => void
   onSplitTF?: () => void
   isSplittingTF?: boolean
 }
@@ -2073,7 +2108,7 @@ function QuestionBlock({
   onChangeText, onChangeAnswer, onChangePoints, onChangeMarkScheme, onChangeOption, onChangeMatch, onChangeImage, onChangeCalculator,
   onDelete, onDuplicate, onMoveUp, onMoveDown, onRegenerate, isRegenerating, onRefreshCriteria, isRefreshingCriteria, onIllustrate, onUploadImage, onRemoveIllustration,
   onRegenerateFigure, isRegeneratingFigure, onSplitAlineas, isSplitting,
-  onChangeStatements, onSplitTF, isSplittingTF,
+  onChangeStatements, onChangeGrid, onSplitTF, isSplittingTF,
 }: QuestionBlockProps) {
   const answerLines = ANSWER_LINES[q.type] ?? 0
   const hasStatements = q.type === 'true_false' && (q.statements?.length ?? 0) >= 2
@@ -2641,6 +2676,103 @@ function QuestionBlock({
                     <p className="text-sm" style={{ color: '#0D1B2A' }}>
                       {markers.map(m => m.label).filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt')).join('  ·  ')}
                     </p>
+                  </div>
+                )}
+              </div>
+            )
+          })()}
+
+          {/* ── Grelha / tabela (marcar X) ── */}
+          {q.type === 'grid' && (() => {
+            const g = q.grid ?? { rows: ['Linha 1', 'Linha 2'], columns: ['Coluna 1', 'Coluna 2'], mode: 'cell' as const, correct: [] }
+            const correct = new Set(g.correct ?? [])
+            const setGrid = (next: NonNullable<Question['grid']>) => onChangeGrid?.(next)
+            const pruneCorrect = (rows: string[], cols: string[]) =>
+              [...correct].filter(k => { const [r, c] = k.split('-').map(Number); return r < rows.length && c < cols.length })
+            const toggleCorrect = (r: number, c: number) => {
+              const key = `${r}-${c}`
+              const nx = new Set(correct)
+              if (g.mode === 'row') { for (let cc = 0; cc < g.columns.length; cc++) nx.delete(`${r}-${cc}`); if (!correct.has(key)) nx.add(key) }
+              else if (g.mode === 'column') { for (let rr = 0; rr < g.rows.length; rr++) nx.delete(`${rr}-${c}`); if (!correct.has(key)) nx.add(key) }
+              else { correct.has(key) ? nx.delete(key) : nx.add(key) }
+              setGrid({ ...g, correct: [...nx].sort() })
+            }
+            return (
+              <div className="mt-3 space-y-2.5">
+                {editing && (
+                  <div className="flex items-center gap-2 flex-wrap no-print">
+                    <span className="text-xs font-bold" style={{ color: '#64748b' }}>Como marca o aluno:</span>
+                    {([['cell', 'Vários X (livre)'], ['row', 'Um X por linha'], ['column', 'Um X por coluna']] as const).map(([m, label]) => (
+                      <button key={m} onClick={() => setGrid({ ...g, mode: m, correct: [] })}
+                        className="text-xs font-semibold px-2.5 py-1 rounded-md border transition-colors"
+                        style={{ borderColor: g.mode === m ? '#00B4D8' : '#e2e8f0', color: g.mode === m ? '#0369a1' : '#6B7280', background: g.mode === m ? '#e0f7fc' : 'white' }}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="overflow-x-auto -mx-1 px-1">
+                  <table className="border-collapse">
+                    <thead>
+                      <tr>
+                        <th className="p-1" />
+                        {g.columns.map((col, c) => (
+                          <th key={c} className="p-1 align-bottom" style={{ minWidth: 56 }}>
+                            {editing ? (
+                              <div className="flex flex-col items-center gap-1">
+                                <input value={col} onChange={e => setGrid({ ...g, columns: g.columns.map((x, i) => i === c ? e.target.value : x) })}
+                                  className="w-full text-center" style={{ fontSize: '0.72rem', fontWeight: 700, color: '#0D1B2A', background: 'transparent', outline: 'none', borderBottom: '1.5px dashed #00B4D8' }} />
+                                {g.columns.length > 1 && <button onClick={() => { const cols = g.columns.filter((_, i) => i !== c); setGrid({ ...g, columns: cols, correct: pruneCorrect(g.rows, cols) }) }} className="text-xs no-print" style={{ color: '#ef4444' }}>✕</button>}
+                              </div>
+                            ) : <span className="block text-center" style={{ fontSize: '0.72rem', fontWeight: 700, color: '#0D1B2A' }}>{col}</span>}
+                          </th>
+                        ))}
+                        {editing && <th className="p-1"><button onClick={() => setGrid({ ...g, columns: [...g.columns, `Coluna ${g.columns.length + 1}`] })} className="text-xs font-semibold no-print" style={{ color: '#00B4D8' }}>+col</button></th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {g.rows.map((row, r) => (
+                        <tr key={r}>
+                          <th className="p-1 text-left" style={{ whiteSpace: 'nowrap' }}>
+                            {editing ? (
+                              <span className="flex items-center gap-1">
+                                <input value={row} onChange={e => setGrid({ ...g, rows: g.rows.map((x, i) => i === r ? e.target.value : x) })}
+                                  style={{ fontSize: '0.78rem', fontWeight: 700, color: '#0D1B2A', background: 'transparent', outline: 'none', borderBottom: '1.5px dashed #00B4D8', minWidth: 90 }} />
+                                {g.rows.length > 1 && <button onClick={() => { const rows = g.rows.filter((_, i) => i !== r); setGrid({ ...g, rows, correct: pruneCorrect(rows, g.columns) }) }} className="text-xs no-print" style={{ color: '#ef4444' }}>✕</button>}
+                              </span>
+                            ) : <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#0D1B2A' }}>{row}</span>}
+                          </th>
+                          {g.columns.map((_, c) => {
+                            const on = correct.has(`${r}-${c}`)
+                            return (
+                              <td key={c} className="p-1 text-center" style={{ border: '1px solid #e2e8f0' }}>
+                                {editing ? (
+                                  <button onClick={() => toggleCorrect(r, c)} title="Assinala a célula correcta (gabarito)"
+                                    className="w-6 h-6 rounded-md flex items-center justify-center mx-auto"
+                                    style={{ border: `1.5px solid ${on ? '#059669' : '#cbd5e1'}`, background: on ? '#059669' : 'white', color: on ? 'white' : 'transparent', fontWeight: 900 }}>
+                                    {on ? '✓' : ''}
+                                  </button>
+                                ) : (
+                                  <span className="inline-flex items-center justify-center w-6 h-6 mx-auto"
+                                    style={{ border: '1.5px solid #cbd5e1', borderRadius: g.mode === 'cell' ? 4 : 9999 }}>
+                                    {on && <span className="no-print text-xs font-black" style={{ color: '#059669' }}>✓</span>}
+                                  </span>
+                                )}
+                              </td>
+                            )
+                          })}
+                          {editing && <td />}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {editing && (
+                  <div className="flex items-center gap-3 flex-wrap no-print">
+                    <button onClick={() => setGrid({ ...g, rows: [...g.rows, `Linha ${g.rows.length + 1}`] })} className="text-xs font-semibold" style={{ color: '#00B4D8' }}>+ linha</button>
+                    <span className="text-xs" style={{ color: '#9CA3AF' }}>
+                      {g.mode === 'cell' ? 'Clica em TODAS as células certas — podes marcar várias por linha e por coluna.' : g.mode === 'row' ? 'Clica numa célula certa por linha.' : 'Clica numa célula certa por coluna.'} As verdes são o gabarito.
+                    </span>
                   </div>
                 )}
               </div>

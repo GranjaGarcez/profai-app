@@ -7,7 +7,7 @@ export interface CalcEntry {
 
 export interface Question {
   index: number
-  type: 'multiple_choice' | 'true_false' | 'short_answer' | 'long_answer' | 'fill_blank' | 'matching' | 'image_label'
+  type: 'multiple_choice' | 'true_false' | 'short_answer' | 'long_answer' | 'fill_blank' | 'matching' | 'image_label' | 'grid'
   text: string
   figure?: unknown
   options?: string[]
@@ -37,6 +37,17 @@ export interface Question {
   // Cada afirmação tem a sua resposta e cotação parcial; a correcção é determinística com
   // crédito parcial. O gabarito espelha-se também em `correctAnswer` como "1-V,2-F,3-V".
   statements?: Array<{ key: string; text: string; answer: 'V' | 'F'; points: number }>
+  // Questão de GRELHA/TABELA (type='grid'): matriz linhas × colunas em que o aluno marca
+  // células (X). mode: 'cell' = várias marcas livres; 'row' = uma por linha; 'column' = uma
+  // por coluna. O gabarito são as células correctas em `correct` ("linha-coluna", 0-based,
+  // ex.: "0-2"). A resposta do aluno guarda-se igual ("0-1,2-3"). Correcção determinística
+  // com crédito parcial. Aditivo; opcional.
+  grid?: {
+    rows: string[]
+    columns: string[]
+    mode: 'cell' | 'row' | 'column'
+    correct: string[]
+  }
   allowCalculator?: boolean   // IA define; professor pode sobrepor
   illustration?: string       // imagem/ilustração (data URL base64 ou URL) — Estúdio de Imagens / upload
   illustrationCredit?: string // atribuição (quando vem de pesquisa, ex.: Wikimedia)

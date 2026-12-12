@@ -3,11 +3,13 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import TestGenerator from '@/components/teacher/TestGenerator'
+import TestPdfImporter from '@/components/teacher/TestPdfImporter'
 import LessonPlanGenerator from '@/components/teacher/LessonPlanGenerator'
 import BankStats from '@/components/teacher/BankStats'
 
 const quickCreate = [
   { id: 'test', label: 'Teste / Avaliação', icon: '✏️', desc: 'Gerar com IA em segundos', color: '#00B4D8' },
+  { id: 'import_pdf', label: 'Importar de PDF', icon: '📄', desc: 'Teste em PDF → digital', color: '#0D9488' },
   { id: 'lesson_plan', label: 'Planificação', icon: '📋', desc: 'Plano de aula completo', color: '#C8A84B' },
   { id: 'rubric', label: 'Rubrica', icon: '⭐', desc: 'Critérios de avaliação', color: '#8B5CF6' },
   { id: 'differentiated', label: 'Diferenciação', icon: '🎯', desc: 'Níveis A, B e C', color: '#10B981' },
@@ -25,7 +27,7 @@ export default function DashboardPage() {
       const res = await fetch('/api/content/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: activeTool ?? 'test', content }),
+        body: JSON.stringify({ type: activeTool === 'import_pdf' ? 'test' : (activeTool ?? 'test'), content }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error ?? 'Erro desconhecido')
@@ -100,11 +102,15 @@ export default function DashboardPage() {
         <TestGenerator onClose={() => setActiveTool(null)} onSave={handleSave} />
       )}
 
+      {activeTool === 'import_pdf' && (
+        <TestPdfImporter onClose={() => setActiveTool(null)} onSave={handleSave} />
+      )}
+
       {activeTool === 'lesson_plan' && (
         <LessonPlanGenerator onClose={() => setActiveTool(null)} onSave={handleSave} />
       )}
 
-      {activeTool && activeTool !== 'test' && activeTool !== 'lesson_plan' && (
+      {activeTool && !['test', 'import_pdf', 'lesson_plan'].includes(activeTool) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: '#0D1B2A90' }}>
           <div className="bg-white rounded-2xl p-8 text-center max-w-sm w-full">
             <p className="text-4xl mb-4">🚧</p>

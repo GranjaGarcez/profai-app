@@ -22,6 +22,7 @@ const TYPE_LABEL: Record<string, string> = {
   fill_blank:      'Completar espaços',
   matching:        'Associação',
   image_label:     'Legendar imagem',
+  grid:            'Grelha / tabela',
 }
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E']
@@ -920,13 +921,14 @@ function QuestionCard({
     )
     if (stop) { stopDictRef.current = stop; setListening(true) }
   }
-  const KNOWN_TYPES = ['multiple_choice', 'true_false', 'short_answer', 'long_answer', 'fill_blank', 'matching', 'image_label']
+  const KNOWN_TYPES = ['multiple_choice', 'true_false', 'short_answer', 'long_answer', 'fill_blank', 'matching', 'image_label', 'grid']
   const isTextOnly = (q.type as string) === 'text' || !KNOWN_TYPES.includes(q.type as string) || q.points === 0
   const isMulti = q.type === 'multiple_choice'
   const isTF    = q.type === 'true_false'
   const isMatch = q.type === 'matching'
   const isImageLabel = q.type === 'image_label'
-  const isOpen  = !isMulti && !isTF && !isMatch && !isImageLabel && !isTextOnly
+  const isGrid  = q.type === 'grid'
+  const isOpen  = !isMulti && !isTF && !isMatch && !isImageLabel && !isGrid && !isTextOnly
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const [showKeyboard, setShowKeyboard] = useState(false)
@@ -1311,6 +1313,62 @@ function QuestionCard({
                   )
                 })}
               </div>
+            </div>
+          )
+        })()}
+
+        {/* ── Grelha / tabela (marcar X) ── */}
+        {isGrid && q.grid && (() => {
+          const g = q.grid
+          const marked = new Set(answer.split(/[,;\n]+/).map(s => s.trim()).filter(c => /^\d+-\d+$/.test(c)))
+          const emit = (set: Set<string>) => onChange([...set].sort((a, b) => {
+            const [ar, ac] = a.split('-').map(Number), [br, bc] = b.split('-').map(Number)
+            return ar - br || ac - bc
+          }).join(','))
+          const toggle = (r: number, c: number) => {
+            const next = new Set(marked)
+            const key = `${r}-${c}`
+            if (g.mode === 'row') { for (let cc = 0; cc < g.columns.length; cc++) next.delete(`${r}-${cc}`); if (!marked.has(key)) next.add(key) }
+            else if (g.mode === 'column') { for (let rr = 0; rr < g.rows.length; rr++) next.delete(`${rr}-${c}`); if (!marked.has(key)) next.add(key) }
+            else { next.has(key) ? next.delete(key) : next.add(key) }
+            emit(next)
+          }
+          return (
+            <div className="overflow-x-auto -mx-1 px-1">
+              <table className="border-collapse">
+                <thead>
+                  <tr>
+                    <th className="p-1.5" />
+                    {g.columns.map((col, c) => (
+                      <th key={c} className="p-1.5 text-center align-bottom"
+                        style={{ fontSize: fz(12), color: '#0D1B2A', fontWeight: 700, minWidth: 54, ...(legibleStyle ?? {}) }}>{col}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {g.rows.map((row, r) => (
+                    <tr key={r}>
+                      <th className="p-1.5 text-left" style={{ fontSize: fz(13), color: '#0D1B2A', fontWeight: 700, whiteSpace: 'nowrap', ...(legibleStyle ?? {}) }}>{row}</th>
+                      {g.columns.map((_, c) => {
+                        const on = marked.has(`${r}-${c}`)
+                        return (
+                          <td key={c} className="p-1 text-center" style={{ border: '1px solid #e2e8f0' }}>
+                            <button type="button" onClick={() => toggle(r, c)}
+                              aria-label={`${g.rows[r]} / ${g.columns[c]}`}
+                              className="w-7 h-7 rounded-md flex items-center justify-center mx-auto transition-all"
+                              style={{ border: `1.5px solid ${on ? '#00B4D8' : '#cbd5e1'}`, background: on ? '#00B4D8' : 'white', color: on ? 'white' : 'transparent', fontWeight: 900 }}>
+                              {on ? (g.mode === 'cell' ? '✕' : '●') : ''}
+                            </button>
+                          </td>
+                        )
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="text-xs mt-1.5" style={{ color: '#9CA3AF' }}>
+                {g.mode === 'cell' ? 'Marca todas as células correctas — podes marcar várias por linha e por coluna.' : g.mode === 'row' ? 'Marca uma por linha.' : 'Marca uma por coluna.'}
+              </p>
             </div>
           )
         })()}

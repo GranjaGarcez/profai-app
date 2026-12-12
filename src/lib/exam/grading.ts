@@ -93,6 +93,49 @@ function gradeMatching(q: Question, rawAnswer: string): GradingDetail {
   }
 }
 
+// ── Correcção automática GRELHA / TABELA (grid) ───────────────────────────────
+// Objectiva, com crédito PARCIAL. Gabarito em q.grid.correct ("0-2","1-0"); resposta
+// do aluno no mesmo formato ("linha-coluna", 0-based). Três modos:
+//   • row/column: cada linha/coluna vale igual; certa se o conjunto marcado bate certo.
+//   • cell: crédito = max(0, certas − erradas) / total de certas (penaliza marcar a mais).
+function parseCells(s: string): Set<string> {
+  const set = new Set<string>()
+  for (const tok of String(s ?? '').split(/[,;\n]+/)) {
+    const t = tok.trim()
+    if (/^\d+-\d+$/.test(t)) set.add(t)
+  }
+  return set
+}
+function gradeGrid(q: Question, rawAnswer: string): GradingDetail {
+  const g = q.grid
+  const points = q.points
+  const correct = parseCells((g?.correct ?? []).join(','))
+  if (!g || correct.size === 0) {
+    return { score: 0, max: points, feedback: 'Grelha sem gabarito definido — corrige manualmente.', auto: false }
+  }
+  const given = parseCells(rawAnswer)
+  let score = 0, msg = ''
+  if (g.mode === 'row' || g.mode === 'column') {
+    const groups = g.mode === 'row' ? g.rows.length : g.columns.length
+    const idxOf = (cell: string) => { const [r, c] = cell.split('-').map(Number); return g.mode === 'row' ? r : c }
+    let ok = 0
+    for (let i = 0; i < groups; i++) {
+      const gi = new Set([...given].filter(c => idxOf(c) === i))
+      const ci = new Set([...correct].filter(c => idxOf(c) === i))
+      if (gi.size === ci.size && [...ci].every(c => gi.has(c))) ok++
+    }
+    score = points * ok / (groups || 1)
+    msg = `${ok} de ${groups} ${g.mode === 'row' ? 'linhas' : 'colunas'} certas.`
+  } else {
+    const interN = [...given].filter(c => correct.has(c)).length
+    const wrongN = [...given].filter(c => !correct.has(c)).length
+    score = points * Math.max(0, interN - wrongN) / correct.size
+    msg = `${interN} de ${correct.size} células certas${wrongN ? `, ${wrongN} a mais` : ''}.`
+  }
+  score = Math.min(points, Math.round(score * 100) / 100)
+  return { score, max: points, feedback: score === points ? 'Correcto.' : msg, auto: true }
+}
+
 // ── Correcção automática LEGENDAR IMAGEM (image_label) ────────────────────────
 // Objectiva, com crédito PARCIAL por marcador. Os DOIS modos partilham esta
 // correcção: 'select' (o aluno escolhe a legenda de uma lista → acerto exacto) e
@@ -419,6 +462,8 @@ export async function gradeSubmission(
       details[key] = gradeMatching(q, raw)
     } else if (q.type === 'image_label') {
       details[key] = gradeImageLabel(q, raw)
+    } else if (q.type === 'grid') {
+      details[key] = gradeGrid(q, raw)
     } else {
       await acquireGradingSlot()
       try {
@@ -472,6 +517,8 @@ export async function regradeSubmissionSelective(
       details[key] = gradeMatching(q, raw)
     } else if (q.type === 'image_label') {
       details[key] = gradeImageLabel(q, raw)
+    } else if (q.type === 'grid') {
+      details[key] = gradeGrid(q, raw)
     } else {
       await acquireGradingSlot()
       try {
