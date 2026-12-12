@@ -7,6 +7,7 @@ import ExamLauncher from '@/components/exam/ExamLauncher'
 import DifferentiationPanel from '@/components/content/DifferentiationPanel'
 import ImageStudio from '@/components/content/ImageStudio'
 import BankPicker from '@/components/content/BankPicker'
+import TestImportPicker from '@/components/content/TestImportPicker'
 import { useSchoolProfile } from '@/lib/hooks/useSchoolProfile'
 import { generateTestDocx } from '@/lib/export/testDocx'
 import { fixMarkSchemeSum } from '@/lib/exam/markScheme'
@@ -679,6 +680,7 @@ export default function TestPreview({
   const [showDifferentiation, setShowDifferentiation] = useState(false)
   const [imageStudioFor, setImageStudioFor] = useState<{ gi: number; qi: number } | null>(null)
   const [bankPickerGi, setBankPickerGi] = useState<number | null>(null)
+  const [importPickerGi, setImportPickerGi] = useState<number | null>(null)
   const [printMode, setPrintMode] = useState<'student' | 'teacher'>('student')
   const { profile, saveProfile, hasProfile } = useSchoolProfile()
 
@@ -1227,6 +1229,15 @@ export default function TestPreview({
           onClose={() => setBankPickerGi(null)}
         />
       )}
+      {importPickerGi !== null && (
+        <TestImportPicker
+          subject={editableTest.subject}
+          yearLevel={editableTest.yearLevel}
+          currentContentItemId={contentItemId ?? null}
+          onInsert={(qs) => { insertBankQuestions(importPickerGi, qs); setImportPickerGi(null) }}
+          onClose={() => setImportPickerGi(null)}
+        />
+      )}
       {showDifferentiation && contentItemId && (
         <DifferentiationPanel
           contentItemId={contentItemId}
@@ -1759,6 +1770,13 @@ export default function TestPreview({
                         className="text-xs font-semibold px-3 py-1.5 rounded-lg border transition-colors"
                         style={{ borderColor: '#00B4D8', color: '#0369a1', background: '#e0f7fc' }}>
                         📚 Do banco
+                      </button>
+                      <button
+                        onClick={() => { setAddMenuGi(null); setImportPickerGi(gi) }}
+                        title="Copiar questões de outro teste teu — cópia completa (associação, legendagem, imagens e ilustrações incluídas)"
+                        className="text-xs font-semibold px-3 py-1.5 rounded-lg border transition-colors"
+                        style={{ borderColor: '#0D9488', color: '#0f766e', background: '#f0fdfa' }}>
+                        📄 De outro teste meu
                       </button>
                       <button
                         onClick={() => { setAddMenuGi(null); addQuestion(gi, 'short_answer') }}
