@@ -1094,8 +1094,56 @@ function QuestionCard({
           </div>
         )}
 
-        {/* ── Verdadeiro / Falso ── */}
-        {isTF && (
+        {/* ── Verdadeiro / Falso com VÁRIAS afirmações (uma classificação por afirmação) ── */}
+        {isTF && (q.statements?.length ?? 0) >= 2 && (() => {
+          const sts = q.statements!
+          const picks: Record<string, string> = {}
+          for (const tok of answer.split(/[,;\n]+/)) {
+            const m = tok.trim().match(/^([^-\s]+)\s*-\s*([vf])/i)
+            if (m) picks[m[1].toLowerCase()] = m[2].toUpperCase()
+          }
+          const setPick = (k: string, v: string) => {
+            const next = { ...picks }
+            if (v) next[String(k).toLowerCase()] = v; else delete next[String(k).toLowerCase()]
+            onChange(sts
+              .map(s => { const p = next[String(s.key).toLowerCase()]; return p ? `${s.key}-${p}` : null })
+              .filter(Boolean).join(','))
+          }
+          return (
+            <div className="space-y-2.5">
+              {sts.map((s, i) => {
+                const cur = picks[String(s.key).toLowerCase()] ?? ''
+                return (
+                  <div key={s.key} className="rounded-xl p-3"
+                    style={{ border: `1.5px solid ${cur ? '#bbf7d0' : '#e2e8f0'}`, background: cur ? '#f0fdf4' : 'white' }}>
+                    <div className="flex items-start gap-2.5">
+                      <span className="shrink-0 h-7 px-2 rounded-lg flex items-center justify-center text-xs font-black tabular-nums"
+                        style={{ background: '#0D1B2A', color: '#F7F3EE' }}>{n}.{i + 1}</span>
+                      <p className="flex-1 min-w-0" style={{ color: '#0D1B2A', fontSize: fz(14), lineHeight: 1.6, ...(legibleStyle ?? {}) }}>{s.text}</p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 mt-2.5">
+                      {[{ label: 'Verdadeiro', val: 'V', icon: '✓' }, { label: 'Falso', val: 'F', icon: '✕' }].map(opt => {
+                        const sel = cur === opt.val
+                        return (
+                          <label key={opt.val}
+                            className="flex items-center justify-center gap-2 py-2 rounded-lg cursor-pointer select-none transition-all"
+                            style={{ border: `1.5px solid ${sel ? '#00B4D8' : '#e2e8f0'}`, background: sel ? '#e0f7fc' : 'white' }}>
+                            <input type="radio" className="sr-only" name={`tf-${q.index}-${s.key}`} checked={sel} onChange={() => setPick(s.key, opt.val)} />
+                            <span className="font-black" style={{ color: sel ? '#0369a1' : '#9CA3AF' }}>{opt.icon}</span>
+                            <span className="font-bold" style={{ color: sel ? '#0D1B2A' : '#374151', fontSize: fz(13) }}>{opt.label}</span>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )
+        })()}
+
+        {/* ── Verdadeiro / Falso (afirmação única) ── */}
+        {isTF && (q.statements?.length ?? 0) < 2 && (
           <div className="grid grid-cols-2 gap-3">
             {[
               { label: 'Verdadeiro', val: 'V', icon: '✓' },
