@@ -33,6 +33,30 @@ export async function PATCH(
 
   const { id } = await params
   const body = await request.json()
+
+  // Renomeação leve: só o título, sem reenviar todo o conteúdo do teste.
+  if (!body.content && typeof body.title === 'string') {
+    const title = (body.title as string).trim()
+    if (!title) return NextResponse.json({ error: 'título vazio' }, { status: 400 })
+    const { data: existing } = await supabase
+      .from('content_items')
+      .select('content')
+      .eq('id', id)
+      .eq('teacher_id', user.id)
+      .single()
+    const upd: Record<string, unknown> = { title }
+    if (existing?.content && typeof existing.content === 'object') {
+      upd.content = { ...(existing.content as Record<string, unknown>), title }
+    }
+    const { error } = await supabase
+      .from('content_items')
+      .update(upd)
+      .eq('id', id)
+      .eq('teacher_id', user.id)
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    return NextResponse.json({ ok: true })
+  }
+
   const c = body.content as Record<string, unknown>
   if (!c) return NextResponse.json({ error: 'content obrigatório' }, { status: 400 })
 

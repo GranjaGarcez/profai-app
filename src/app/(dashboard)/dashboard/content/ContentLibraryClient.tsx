@@ -43,6 +43,9 @@ function formatDate(iso: string) {
 export default function ContentLibraryClient({ items, usage = {}, turmas = {}, error }: { items: ContentItem[]; usage?: Record<string, ExamUse[]>; turmas?: Record<string, string[]>; error: string | null }) {
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [localItems, setLocalItems] = useState<ContentItem[]>(items)
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [savingRename, setSavingRename] = useState(false)
   const router = useRouter()
 
   async function handleDelete(id: string) {
@@ -54,6 +57,37 @@ export default function ContentLibraryClient({ items, usage = {}, turmas = {}, e
       setLocalItems(prev => prev.filter(i => i.id !== id))
     }
     setDeletingId(null)
+  }
+
+  function startRename(item: ContentItem) {
+    setRenamingId(item.id)
+    setRenameValue(item.title)
+  }
+
+  async function handleRename(id: string) {
+    const title = renameValue.trim()
+    const original = localItems.find(i => i.id === id)?.title ?? ''
+    if (!title || title === original) { setRenamingId(null); return }
+    setSavingRename(true)
+    try {
+      // Rota PATCH: renomeia o título e mantém o título do documento em sincronia,
+      // sem tocar no resto do conteúdo. Mesmo caminho de escrita que o editor usa.
+      const res = await fetch(`/api/content/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title }),
+      })
+      if (res.ok) {
+        setLocalItems(prev => prev.map(i => (i.id === id ? { ...i, title } : i)))
+        setRenamingId(null)
+      } else {
+        const d = await res.json().catch(() => ({}))
+        alert('Não foi possível renomear: ' + (d.error ?? res.status))
+      }
+    } catch (e) {
+      alert('Não foi possível renomear: ' + (e as Error).message)
+    }
+    setSavingRename(false)
   }
 
   return (
@@ -157,10 +191,45 @@ export default function ContentLibraryClient({ items, usage = {}, turmas = {}, e
                         </span>
                       )}
                     </div>
-                    <h3 className="font-semibold text-sm leading-snug" title={item.title}
-                      style={{ color: '#0D1B2A', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                      {item.title}
-                    </h3>
+                    {renamingId === item.id ? (
+                      <div className="flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
+                        <input
+                          autoFocus
+                          value={renameValue}
+                          onChange={e => setRenameValue(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') { e.preventDefault(); handleRename(item.id) }
+                            if (e.key === 'Escape') setRenamingId(null)
+                          }}
+                          disabled={savingRename}
+                          className="flex-1 min-w-0 text-sm font-semibold px-2 py-1 rounded-lg border"
+                          style={{ color: '#0D1B2A', borderColor: '#00B4D8', outline: 'none' }}
+                        />
+                        <button
+                          onClick={() => handleRename(item.id)}
+                          disabled={savingRename}
+                          title="Guardar novo nome"
+                          className="shrink-0 text-xs px-2 py-1 rounded-lg text-white"
+                          style={{ background: '#00B4D8', opacity: savingRename ? 0.5 : 1 }}
+                        >
+                          {savingRename ? '...' : '✓'}
+                        </button>
+                        <button
+                          onClick={() => setRenamingId(null)}
+                          disabled={savingRename}
+                          title="Cancelar"
+                          className="shrink-0 text-xs px-2 py-1 rounded-lg border"
+                          style={{ borderColor: '#0D1B2A20', color: '#6B7280' }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ) : (
+                      <h3 className="font-semibold text-sm leading-snug" title={item.title}
+                        style={{ color: '#0D1B2A', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                        {item.title}
+                      </h3>
+                    )}
                     {item.subject && (
                       <p className="text-xs mt-0.5" style={{ color: '#6B7280' }}>
                         {item.subject}{item.topic ? ` · ${item.topic}` : ''}
@@ -176,14 +245,25 @@ export default function ContentLibraryClient({ items, usage = {}, turmas = {}, e
                       <span className="font-mono" title="Referência deste teste (coincide com a do exame)">#{item.id.slice(0, 6)}</span>
                     </p>
                   </div>
-                  <button
-                    onClick={(e) => { e.stopPropagation(); handleDelete(item.id) }}
-                    disabled={deletingId === item.id}
-                    className="shrink-0 text-xs px-2.5 py-1.5 rounded-lg border transition-colors hover:bg-red-50"
-                    style={{ borderColor: '#dc262630', color: '#dc2626', opacity: deletingId === item.id ? 0.5 : 1 }}
-                  >
-                    {deletingId === item.id ? '...' : '🗑'}
-                  </button>
+                  <div className="shrink-0 flex items-center gap-1.5">
+                    <button
+                      onClick={(e) => { e.stopPropagation(); startRename(item) }}
+                      title="Renomear"
+                      className="text-xs px-2.5 py-1.5 rounded-lg border transition-colors hover:bg-cyan-50"
+                      style={{ borderColor: '#00B4D830', color: '#0891B2' }}
+                    >
+                      ✏️
+                    </button>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); handleDelete(item.id) }}
+                      disabled={deletingId === item.id}
+                      title="Eliminar"
+                      className="text-xs px-2.5 py-1.5 rounded-lg border transition-colors hover:bg-red-50"
+                      style={{ borderColor: '#dc262630', color: '#dc2626', opacity: deletingId === item.id ? 0.5 : 1 }}
+                    >
+                      {deletingId === item.id ? '...' : '🗑'}
+                    </button>
+                  </div>
                 </div>
               </div>
             )
