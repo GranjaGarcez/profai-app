@@ -4,10 +4,45 @@
 // resposta estruturadas: bolhas para objetivas, caixas com linhas para escritas.
 // Não altera o print existente do teste.
 import { type TestSnapshot, type Question } from '@/lib/exam/types'
-import { useSchoolProfile } from '@/lib/hooks/useSchoolProfile'
+import Link from 'next/link'
+import { useSchoolProfile, type SchoolProfile } from '@/lib/hooks/useSchoolProfile'
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+// Identidade da escola no topo da folha. Segue a mesma regra da impressão normal do
+// teste: cabeçalho oficial (imagem), quando existe; senão, logótipo + textos da escola.
+function schoolHeader(p: SchoolProfile): string {
+  if (p.headerDataUrl) {
+    return `<img class="schoolhead" src="${p.headerDataUrl}" alt="Cabeçalho da escola">`
+  }
+  const hasText = Boolean(p.agrupamento || p.escola || p.concelho)
+  if (!p.logoDataUrl && !hasText) return ''
+  const logo = p.logoDataUrl ? `<img class="schoollogo" src="${p.logoDataUrl}" alt="Logótipo da escola">` : ''
+  const text = hasText
+    ? `<div class="schooltxt">
+        ${p.agrupamento ? `<div class="sch-agr">${esc(p.agrupamento)}</div>` : ''}
+        ${p.escola ? `<div class="sch-esc">${esc(p.escola)}</div>` : ''}
+        ${p.concelho ? `<div class="sch-con">${esc(p.concelho)}</div>` : ''}
+        ${p.anoLetivo ? `<div class="sch-ano">Ano letivo ${esc(p.anoLetivo)}</div>` : ''}
+      </div>`
+    : ''
+  return `<div class="schoolblock">${logo}${text}</div>`
+}
+
+// Espera que todas as imagens da janela de impressão (cabeçalho, logótipo, figuras)
+// estejam carregadas antes de imprimir; com um teto, para nunca bloquear a impressão.
+function whenImagesReady(w: Window, maxMs: number): Promise<void> {
+  const pending = Array.from(w.document.images)
+    .filter(img => !img.complete)
+    .map(img => new Promise<void>(resolve => {
+      img.addEventListener('load', () => resolve(), { once: true })
+      img.addEventListener('error', () => resolve(), { once: true })
+    }))
+  if (pending.length === 0) return Promise.resolve()
+  const timeout = new Promise<void>(resolve => setTimeout(resolve, maxMs))
+  return Promise.race([Promise.all(pending).then(() => undefined), timeout])
 }
 
 function optionLetters(q: Question): string[] {
@@ -110,11 +145,9 @@ function answerBlock(q: Question): string {
 export default function PrintAnswerSheet({
   title, accessCode, snapshot,
 }: { title: string; accessCode: string; snapshot: TestSnapshot }) {
-  const { profile } = useSchoolProfile()
+  const { profile, loaded } = useSchoolProfile()
+  const schoolHeaderHtml = schoolHeader(profile)
   function print() {
-    const headerImg = profile.headerDataUrl
-      ? `<img class="schoolhead" src="${profile.headerDataUrl}" alt="Cabeçalho da escola">`
-      : ''
     const renderQ = (q: Question): string => {
       const opts = (q.options?.length && q.type === 'multiple_choice')
         ? `<div class="opts">${q.options.map(o => esc(o)).join(' &nbsp; ')}</div>` : ''
@@ -180,6 +213,14 @@ export default function PrintAnswerSheet({
   .ln { border-bottom: 1px solid #999; height: 18px; }
   .foot { margin-top: 10px; font-size: 7.5pt; color: #999; text-align: center; }
   .schoolhead { display: block; width: 100%; max-height: 40mm; object-fit: contain; margin-bottom: 8px; }
+  /* Sem cabeçalho oficial em imagem: logótipo + textos da escola */
+  .schoolblock { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; padding-bottom: 6px;
+    border-bottom: 1px solid #999; page-break-inside: avoid; }
+  .schoollogo { height: 16mm; width: auto; max-width: 32mm; object-fit: contain; flex: none; }
+  .schooltxt { font-family: Arial, sans-serif; line-height: 1.3; }
+  .sch-agr { font-size: 9.5pt; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: #111; }
+  .sch-esc { font-size: 9.5pt; font-weight: 600; color: #222; }
+  .sch-con, .sch-ano { font-size: 8.5pt; color: #555; }
   /* Ilustração de apoio */
   .illus { margin: 5px 0; text-align: center; }
   .illus img { max-width: 72%; max-height: 60mm; object-fit: contain; }
@@ -217,7 +258,7 @@ export default function PrintAnswerSheet({
   .stmt .st { flex: 1; }
   .stmt .vf { display: flex; gap: 10px; }
 </style></head><body>
-  ${headerImg}
+  ${schoolHeaderHtml}
   <div class="head">
     <div><h1>${esc(title)}</h1><div class="sub">${esc(snapshot.subject)} · ${snapshot.yearLevel}.º ano · ${snapshot.totalPoints} pontos${snapshot.duration ? ` · ${snapshot.duration} min` : ''}</div></div>
     <div class="code"><div class="lbl">CÓDIGO DA PROVA</div><div class="val">${esc(accessCode)}</div></div>
@@ -238,14 +279,28 @@ export default function PrintAnswerSheet({
     w.document.write(html)
     w.document.close()
     w.focus()
-    setTimeout(() => w.print(), 350)
+    // O cabeçalho pode ser uma imagem de ~2 MB (base64): imprimir só depois de carregar,
+    // em vez de um atraso fixo, que deixava o cabeçalho/logótipo de fora da impressão.
+    void whenImagesReady(w, 8000).then(() => setTimeout(() => w.print(), 150))
   }
 
+  const hasSchoolIdentity = Boolean(
+    profile.headerDataUrl || profile.logoDataUrl || profile.agrupamento || profile.escola,
+  )
+
   return (
-    <button onClick={print}
-      className="w-full rounded-2xl border p-3 text-sm font-medium transition-colors"
-      style={{ borderColor: '#0D1B2A20', color: '#0D1B2A', background: 'white' }}>
-      🖨️ Imprimir folha de respostas (otimizada para OCR)
-    </button>
+    <div>
+      <button onClick={print}
+        className="w-full rounded-2xl border p-3 text-sm font-medium transition-colors"
+        style={{ borderColor: '#0D1B2A20', color: '#0D1B2A', background: 'white' }}>
+        🖨️ Imprimir folha de respostas (otimizada para OCR)
+      </button>
+      {loaded && !hasSchoolIdentity && (
+        <p className="mt-1 px-1 text-xs" style={{ color: '#6B7280' }}>
+          Sem cabeçalho nem logótipo da escola neste navegador — a folha sai sem eles.{' '}
+          <Link href="/dashboard/settings" className="underline">Configurar o perfil da escola</Link>
+        </p>
+      )}
+    </div>
   )
 }
