@@ -40,6 +40,56 @@ function getAllQuestions(test: SourceTest) {
   return test.questions ?? []
 }
 
+type AnyQ = Record<string, unknown>
+
+function isEmpty(v: unknown): boolean {
+  return v == null || (typeof v === 'string' && v.trim() === '')
+}
+
+function flattenContent(content: AnyQ): AnyQ[] {
+  const groups = content.groups as Array<{ questions?: AnyQ[] }> | undefined
+  if (groups?.length) return groups.flatMap(g => g.questions ?? [])
+  return (content.questions as AnyQ[] | undefined) ?? []
+}
+
+// Restaura, no cliente, o que a IA não reproduz na versão adaptada: grelha (nomes das
+// linhas/colunas + gabarito), imagem a legendar (base64 + marcadores), ilustração de apoio
+// e associação (colunas) — além de preencher a corrigenda em falta. Por POSIÇÃO e só quando
+// o TIPO coincide (seguro em MS, onde pode haver substituição). Não-destrutivo: nunca sobrepõe
+// uma corrigenda que a IA tenha produzido; só recupera o que ficou perdido ou alterado.
+function restoreStructural(originalQs: AnyQ[], content: AnyQ): void {
+  const adapted = flattenContent(content)
+  const n = Math.min(originalQs.length, adapted.length)
+  for (let i = 0; i < n; i++) {
+    const s = originalQs[i], a = adapted[i]
+    if (!s || !a || a.type !== s.type) continue
+    if (s.grid && typeof s.grid === 'object') {
+      a.grid = s.grid
+      if (!isEmpty(s.correctAnswer)) a.correctAnswer = s.correctAnswer
+      delete a.options
+    }
+    if (s.image && typeof s.image === 'object') {
+      a.image = s.image
+      if (!isEmpty(s.correctAnswer)) a.correctAnswer = s.correctAnswer
+      delete a.options
+    }
+    if (s.match && typeof s.match === 'object') {
+      a.match = s.match
+      if (!isEmpty(s.correctAnswer)) a.correctAnswer = s.correctAnswer
+      delete a.options
+    }
+    if (typeof s.illustration === 'string' && s.illustration) {
+      a.illustration = s.illustration
+      if (s.illustrationCredit) a.illustrationCredit = s.illustrationCredit
+    }
+    if (Array.isArray(s.statements) && s.statements.length && !(Array.isArray(a.statements) && a.statements.length)) {
+      a.statements = s.statements
+    }
+    if (isEmpty(a.correctAnswer) && !isEmpty(s.correctAnswer)) a.correctAnswer = s.correctAnswer
+    if (isEmpty(a.markScheme) && !isEmpty(s.markScheme)) a.markScheme = s.markScheme
+  }
+}
+
 export default function DifferentiationPanel({ contentItemId, test, onClose }: DifferentiationPanelProps) {
   const [phase, setPhase] = useState<Phase>('intro')
   const [error, setError] = useState<string | null>(null)
@@ -82,7 +132,13 @@ export default function DifferentiationPanel({ contentItemId, test, onClose }: D
     })
     const data = await res.json()
     if (!res.ok) throw new Error(data.error ?? `Erro ao gerar ${LEVEL_INFO[level].label}`)
-    return data.content
+    // Rede de segurança: reanexa imagens, grelha, associação e corrigenda a partir do
+    // original — a IA não as reproduz e o servidor só as restaura quando a contagem bate certo.
+    const content = data.content as AnyQ
+    if (content && typeof content === 'object') {
+      restoreStructural(getAllQuestions(test) as unknown as AnyQ[], content)
+    }
+    return content
   }
 
   async function saveLevel(level: Level, content: Record<string, unknown>): Promise<string> {
