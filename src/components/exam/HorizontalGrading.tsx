@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { fixMarkSchemeSum } from '@/lib/exam/markScheme'
 import { turmaLabel as turmaLabelOf } from '@/lib/exam/turma'
 import { parseIntegrity } from '@/lib/exam/integrity'
@@ -18,6 +18,7 @@ interface Submission {
   status: string
   submitted_at: string
 }
+interface GridDef { rows?: string[]; columns?: string[]; mode?: string; correct?: string[] }
 interface Question {
   index: number
   type: string
@@ -30,11 +31,58 @@ interface Question {
   figure?: unknown
   illustration?: string
   illustrationCredit?: string
+  grid?: GridDef
 }
 
 const TYPE_LABEL: Record<string, string> = {
   multiple_choice: 'Escolha múltipla', true_false: 'Verdadeiro / Falso',
   short_answer: 'Resposta curta', long_answer: 'Resposta longa', fill_blank: 'Completar',
+  grid: 'Grelha / tabela', matching: 'Associação', image_label: 'Legendar imagem',
+}
+
+// Células marcadas numa resposta de grelha ("0-1,2-3") → conjunto de chaves "linha-coluna".
+function parseGridCells(s: string): Set<string> {
+  return new Set(String(s ?? '').split(',').map(x => x.trim()).filter(x => /^\d+-\d+$/.test(x)))
+}
+
+// Mostra a grelha PREENCHIDA por um aluno: ✓ marcou certo · ✗ marcou errado · ◦ faltou marcar.
+// Sobrepõe o gabarito (grid.correct) às células que o aluno assinalou — prático de ler na correcção.
+function GridAnswerView({ grid, answer }: { grid: GridDef; answer: string }) {
+  const marked = parseGridCells(answer)
+  const correct = new Set((grid.correct ?? []).map(c => String(c).trim()))
+  const rows = grid.rows ?? []
+  const cols = grid.columns ?? []
+  if (!rows.length || !cols.length) {
+    return <p className="text-sm" style={{ color: '#374151' }}>{answer || <span style={{ color: '#9CA3AF' }}>(em branco)</span>}</p>
+  }
+  const base: CSSProperties = { border: '1px solid #cbd5e1', padding: '3px 7px', textAlign: 'center', fontSize: 11, minWidth: 30 }
+  return (
+    <div className="overflow-x-auto mt-1">
+      <table style={{ borderCollapse: 'collapse' }}>
+        <tbody>
+          <tr>
+            <td style={{ ...base, border: 'none' }} />
+            {cols.map((c, ci) => <th key={ci} style={{ ...base, background: '#f1f5f9', color: '#334155', fontWeight: 600 }}>{c}</th>)}
+          </tr>
+          {rows.map((r, ri) => (
+            <tr key={ri}>
+              <th style={{ ...base, background: '#f8fafc', color: '#334155', textAlign: 'left', fontWeight: 600 }}>{r}</th>
+              {cols.map((_c, ci) => {
+                const key = `${ri}-${ci}`
+                const m = marked.has(key), ok = correct.has(key)
+                let bg = 'white', fg = '#cbd5e1', ch = ''
+                if (m && ok) { bg = '#dcfce7'; fg = '#166534'; ch = '✓' }
+                else if (m && !ok) { bg = '#fee2e2'; fg = '#991b1b'; ch = '✗' }
+                else if (!m && ok) { bg = '#fffbeb'; fg = '#b45309'; ch = '◦' }
+                return <td key={ci} style={{ ...base, background: bg, color: fg, fontWeight: 700 }}>{ch}</td>
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="text-xs mt-1" style={{ color: '#9CA3AF' }}>✓ marcou certo · ✗ marcou errado · ◦ faltou marcar (gabarito)</p>
+    </div>
+  )
 }
 
 export default function HorizontalGrading({
@@ -101,9 +149,10 @@ export default function HorizontalGrading({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [submissions, fallbackYear])
 
-  // Esconder as de correção garantida (escolha múltipla / V-F) → navegar só nas abertas.
-  const OPEN_TYPES = new Set(['short_answer', 'long_answer', 'fill_blank'])
-  const navQs = hideAuto ? questions.filter(qq => OPEN_TYPES.has(qq.type)) : questions
+  // "Correção automática garantida" = escolha múltipla e V/F. Tudo o resto (abertas, grelha,
+  // associação, legendar imagem) pode precisar de verificação → fica visível ao ocultar auto.
+  const AUTO_TYPES = new Set(['multiple_choice', 'true_false'])
+  const navQs = hideAuto ? questions.filter(qq => !AUTO_TYPES.has(qq.type)) : questions
   const q = navQs[qi]
   const qKey = q ? String(q.index) : ''
 
@@ -126,7 +175,7 @@ export default function HorizontalGrading({
     return () => window.removeEventListener('keydown', h)
   }, [navQs.length])
 
-  if (navQs.length === 0) return <p className="text-sm" style={{ color: '#6B7280' }}>{hideAuto ? 'Não há respostas abertas para verificar — só escolha múltipla / V-F.' : 'Sem questões.'}</p>
+  if (navQs.length === 0) return <p className="text-sm" style={{ color: '#6B7280' }}>{hideAuto ? 'Não há questões a verificar — todas são de escolha múltipla / V-F (correcção automática).' : 'Sem questões.'}</p>
   if (!q) return <p className="text-sm" style={{ color: '#6B7280' }}>Sem questões.</p>
 
   const rows = submissions
@@ -235,7 +284,7 @@ export default function HorizontalGrading({
           style={{ borderColor: '#0D1B2A20', color: '#0D1B2A' }}>◀</button>
         <select value={qi} onChange={e => changeQi(Number(e.target.value))}
           className="px-2 py-1.5 rounded-lg text-sm border" style={{ borderColor: '#0D1B2A20', color: '#0D1B2A' }}>
-          {navQs.map((qq, i) => <option key={i} value={i}>Questão {i + 1} de {navQs.length}{hideAuto ? ' (abertas)' : ''}</option>)}
+          {navQs.map((qq, i) => <option key={i} value={i}>Questão {i + 1} de {navQs.length}{hideAuto ? ' (a verificar)' : ''}</option>)}
         </select>
         <button onClick={() => changeQi(qi + 1)} disabled={qi === navQs.length - 1}
           className="px-3 py-1.5 rounded-lg text-sm font-semibold border disabled:opacity-40"
@@ -447,13 +496,20 @@ export default function HorizontalGrading({
                       </span>
                     )}
                   </div>
-                  <p className="text-sm" style={{ color: '#374151', whiteSpace: 'pre-wrap' }}>
-                    {ans.trim()
-                      ? (isObjective
-                          ? <span style={{ color: correctObj ? '#059669' : '#dc2626', fontWeight: 600 }}>{ans} {correctObj ? '✓' : '✗'}</span>
-                          : ans)
-                      : <span style={{ color: '#9CA3AF' }}>(em branco)</span>}
-                  </p>
+                  {q.type === 'grid' && q.grid ? (
+                    <>
+                      {!ans.trim() && <p className="text-xs" style={{ color: '#9CA3AF' }}>(em branco)</p>}
+                      <GridAnswerView grid={q.grid} answer={ans} />
+                    </>
+                  ) : (
+                    <p className="text-sm" style={{ color: '#374151', whiteSpace: 'pre-wrap' }}>
+                      {ans.trim()
+                        ? (isObjective
+                            ? <span style={{ color: correctObj ? '#059669' : '#dc2626', fontWeight: 600 }}>{ans} {correctObj ? '✓' : '✗'}</span>
+                            : ans)
+                        : <span style={{ color: '#9CA3AF' }}>(em branco)</span>}
+                    </p>
+                  )}
                   {cFlag && (
                     <p className="text-xs mt-1 px-2 py-1 rounded"
                       style={{ background: '#fffbeb', color: '#92400e', border: '1px solid #fde68a' }}
