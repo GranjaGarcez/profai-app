@@ -19,6 +19,8 @@ interface Submission {
   submitted_at: string
 }
 interface GridDef { rows?: string[]; columns?: string[]; mode?: string; correct?: string[] }
+interface MatchDef { left?: { key: string; text: string }[]; right?: { key: string; text: string }[] }
+interface ImageDef { src?: string; markers?: { key: string; x: number; y: number; label: string }[]; mode?: string }
 interface Question {
   index: number
   type: string
@@ -32,6 +34,8 @@ interface Question {
   illustration?: string
   illustrationCredit?: string
   grid?: GridDef
+  match?: MatchDef
+  image?: ImageDef
 }
 
 const TYPE_LABEL: Record<string, string> = {
@@ -81,6 +85,100 @@ function GridAnswerView({ grid, answer }: { grid: GridDef; answer: string }) {
         </tbody>
       </table>
       <p className="text-xs mt-1" style={{ color: '#9CA3AF' }}>✓ marcou certo · ✗ marcou errado · ◦ faltou marcar (gabarito)</p>
+    </div>
+  )
+}
+
+// Pares de associação do aluno ("1-c,2-a") → mapa chave-esquerda → chave-direita (minúsculas).
+function parseMatchPairsLocal(s: string): Record<string, string> {
+  const map: Record<string, string> = {}
+  for (const tok of String(s ?? '').split(/[,;\n]+/)) {
+    const m = tok.trim().match(/^([^\s\-:=→]+)\s*[-:=→]\s*([^\s\-:=→]+)$/)
+    if (m) map[m[1].toLowerCase()] = m[2].toLowerCase()
+  }
+  return map
+}
+
+// Mostra a ASSOCIAÇÃO do aluno: cada item da coluna A → a opção B que escolheu, com ✓/✗
+// e, quando erra, a opção correcta. Sobrepõe o gabarito (correctAnswer) — prático de ler.
+function MatchAnswerView({ match, answer, correctAnswer }: { match: MatchDef; answer: string; correctAnswer: string }) {
+  const given = parseMatchPairsLocal(answer)
+  const correct = parseMatchPairsLocal(correctAnswer)
+  const left = match.left ?? []
+  const right = match.right ?? []
+  const rightText = (k?: string) => {
+    if (!k) return ''
+    const r = right.find(rr => String(rr.key).toLowerCase() === k.toLowerCase())
+    return r ? r.text : ''
+  }
+  if (!left.length) {
+    return <p className="text-sm" style={{ color: '#374151' }}>{answer || <span style={{ color: '#9CA3AF' }}>(em branco)</span>}</p>
+  }
+  return (
+    <div className="mt-1 space-y-1">
+      {left.map((l, i) => {
+        const lk = String(l.key).toLowerCase()
+        const g = given[lk], c = correct[lk]
+        const ok = !!g && !!c && g === c
+        return (
+          <div key={i} className="flex items-baseline gap-1.5 text-xs flex-wrap">
+            <span style={{ fontWeight: 600, color: '#334155' }}>{l.key})</span>
+            <span style={{ color: '#334155' }}>{l.text}</span>
+            <span style={{ color: '#9CA3AF' }}>→</span>
+            {!g
+              ? <span style={{ color: '#9CA3AF' }}>(em branco)</span>
+              : <span style={{ fontWeight: 600, color: ok ? '#166534' : '#991b1b' }}>{g.toUpperCase()}){rightText(g) ? ` ${rightText(g)}` : ''} {ok ? '✓' : '✗'}</span>}
+            {!ok && c && <span style={{ color: '#b45309' }}>· correcta: {c.toUpperCase()}){rightText(c) ? ` ${rightText(c)}` : ''}</span>}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+// Normalização de legenda, igual à da correcção (minúsculas, sem acentos nem pontuação).
+function normBlankLocal(s: string): string {
+  return String(s ?? '')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase().trim()
+    .replace(/[.,;:!?"'()«»]/g, '')
+    .replace(/\s+/g, ' ')
+}
+// Resposta de legendagem do aluno (uma linha "chave: legenda") → chave normalizada → legenda crua.
+function parseLabelAnswerLocal(s: string): Record<string, string> {
+  const map: Record<string, string> = {}
+  for (const line of String(s ?? '').split(/\r?\n/)) {
+    const m = line.match(/^\s*([^:：\-]+?)\s*[:：\-]\s*(.*)$/)
+    if (m && m[2].trim()) map[normBlankLocal(m[1])] = m[2].trim()
+  }
+  return map
+}
+
+// Mostra a LEGENDAGEM do aluno: cada marcador → a legenda que escreveu/escolheu, com ✓/✗
+// e, quando erra, a legenda correcta. Gabarito lido de image.markers[].label.
+function ImageLabelAnswerView({ image, answer }: { image: ImageDef; answer: string }) {
+  const given = parseLabelAnswerLocal(answer)
+  const entries = (image.markers ?? [])
+    .filter(m => String(m.label ?? '').trim())
+    .map(m => ({ key: String(m.key), correct: String(m.label) }))
+  if (!entries.length) {
+    return <p className="text-sm" style={{ color: '#374151' }}>{answer || <span style={{ color: '#9CA3AF' }}>(em branco)</span>}</p>
+  }
+  return (
+    <div className="mt-1 space-y-1">
+      {entries.map((e, i) => {
+        const stud = given[normBlankLocal(e.key)]
+        const ok = !!stud && normBlankLocal(stud) === normBlankLocal(e.correct)
+        return (
+          <div key={i} className="flex items-baseline gap-1.5 text-xs flex-wrap">
+            <span style={{ fontWeight: 600, color: '#334155' }}>{e.key})</span>
+            {!stud
+              ? <span style={{ color: '#9CA3AF' }}>(em branco)</span>
+              : <span style={{ fontWeight: 600, color: ok ? '#166534' : '#991b1b' }}>{stud} {ok ? '✓' : '✗'}</span>}
+            {!ok && <span style={{ color: '#b45309' }}>· correcta: {e.correct}</span>}
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -501,6 +599,10 @@ export default function HorizontalGrading({
                       {!ans.trim() && <p className="text-xs" style={{ color: '#9CA3AF' }}>(em branco)</p>}
                       <GridAnswerView grid={q.grid} answer={ans} />
                     </>
+                  ) : q.type === 'matching' && q.match ? (
+                    <MatchAnswerView match={q.match} answer={ans} correctAnswer={q.correctAnswer} />
+                  ) : q.type === 'image_label' && q.image ? (
+                    <ImageLabelAnswerView image={q.image} answer={ans} />
                   ) : (
                     <p className="text-sm" style={{ color: '#374151', whiteSpace: 'pre-wrap' }}>
                       {ans.trim()

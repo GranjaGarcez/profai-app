@@ -6,10 +6,12 @@ import type { TestSnapshot } from '@/lib/exam/types'
 
 interface Props {
   params: Promise<{ sessionId: string }>
+  searchParams: Promise<{ turma?: string }>
 }
 
-export default async function ResultSlipsPage({ params }: Props) {
+export default async function ResultSlipsPage({ params, searchParams }: Props) {
   const { sessionId } = await params
+  const { turma } = await searchParams
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
@@ -36,7 +38,7 @@ export default async function ResultSlipsPage({ params }: Props) {
           ← Voltar à correcção
         </Link>
       </div>
-      <ResultSlips title={session.title as string} submissions={submissions ?? []} fallbackYear={fallbackYear} />
+      <ResultSlips title={session.title as string} submissions={submissions ?? []} fallbackYear={fallbackYear} initialTurma={turma} />
     </div>
   )
 }

@@ -1778,6 +1778,12 @@ export default function GradingDashboard({
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                      <a href={`/dashboard/exams/${sessionId}/folha?turma=${encodeURIComponent(turma)}`}
+                        className="text-xs font-semibold px-2.5 py-1 rounded-md border"
+                        style={{ borderColor: '#0D1B2A20', color: '#0D1B2A' }}
+                        title={`Folha de QR da turma ${turma} (um talão por aluno) para imprimir e distribuir`}>
+                        🖨️ QR
+                      </a>
                       {!allShown && (
                         <button onClick={() => releaseTurma(turma, true)} disabled={releasingTurma === turma}
                           className="text-xs font-semibold px-2.5 py-1 rounded-md text-white disabled:opacity-50"
