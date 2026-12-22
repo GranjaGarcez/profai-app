@@ -12,14 +12,34 @@ interface QResult {
   studentAnswer: string; correctAnswer: string; points: number; earned: number; feedback: string
   teacherComment?: string; exemplar?: boolean
 }
+interface LanguageData {
+  per100: number; total: number; wordCount: number
+  counts: Record<string, number>
+  issues: { category: string; wrong: string; correct: string }[]
+  preAO: { wrong: string; correct: string }[]
+  virtues: string[]; diagnostic: string; recommendations: string[]
+}
 interface ResultData {
   released: boolean; pending?: boolean; title: string; studentName?: string
   totalScore?: number | null; maxScore?: number; questions?: QResult[]; allowAids?: boolean
+  language?: LanguageData | null
 }
 
 const TYPE_LABEL: Record<string, string> = {
   multiple_choice: 'Escolha múltipla', true_false: 'Verdadeiro / Falso',
   short_answer: 'Resposta curta', long_answer: 'Resposta longa', fill_blank: 'Completar',
+}
+
+const LANG_LABEL: Record<string, string> = {
+  ortografia: 'Ortografia', acentuacao: 'Acentuação', pontuacao: 'Pontuação',
+  gramatica: 'Gramática', sintaxe: 'Construção frásica', vocabulario: 'Vocabulário',
+  interpretacao: 'Interpretação', coerencia: 'Coerência',
+}
+// Cor por densidade de erros (por 100 palavras). Tom encorajador para aluno/pais.
+function langColor(per100: number): { bg: string; fg: string; label: string } {
+  if (per100 <= 1) return { bg: '#dcfce7', fg: '#166534', label: 'bom' }
+  if (per100 <= 3) return { bg: '#fef9c3', fg: '#854d0e', label: 'a melhorar' }
+  return { bg: '#fee2e2', fg: '#991b1b', label: 'a consolidar' }
 }
 
 export default function ResultPage({ params }: { params: Promise<{ id: string }> }) {
@@ -242,6 +262,87 @@ export default function ResultPage({ params }: { params: Promise<{ id: string }>
           </div>
         )
       })}
+
+      {/* ── Língua Portuguesa (só se o professor divulgou esta análise) ── */}
+      {data.language && (() => {
+        const L = data.language
+        const col = langColor(L.per100)
+        return (
+          <div className="bg-white rounded-2xl p-5" style={{ border: '1px solid #e2e8f0' }}>
+            <div className="flex items-center gap-2 mb-1 flex-wrap">
+              <span className="text-lg">✍️</span>
+              <h2 className="text-base font-black" style={{ color: '#0D1B2A', fontFamily: 'Georgia, serif' }}>Língua Portuguesa</h2>
+              <span className="text-xs px-2 py-0.5 rounded-full" style={{ background: '#f1f5f9', color: '#64748b' }}>não conta para a nota</span>
+            </div>
+            <p className="text-xs mb-3" style={{ color: '#6B7280' }}>Um olhar sobre a tua escrita, para refletires e melhorares. Avaliado pela norma em vigor (Acordo de 1990).</p>
+
+            {/* Taxa de erros por 100 palavras */}
+            <div className="flex items-center gap-3 mb-3 px-3 py-2.5 rounded-xl" style={{ background: col.bg }}>
+              <span className="text-2xl font-black" style={{ color: col.fg }}>{L.per100}</span>
+              <div className="min-w-0">
+                <p className="text-sm font-bold" style={{ color: col.fg }}>erros por cada 100 palavras · {col.label}</p>
+                <p className="text-xs" style={{ color: col.fg, opacity: 0.85 }}>Escreveste {L.wordCount} palavras, com {L.total} {L.total === 1 ? 'erro' : 'erros'} de língua assinalado{L.total === 1 ? '' : 's'}.</p>
+              </div>
+            </div>
+
+            {/* Comentário da IA */}
+            {L.diagnostic && (
+              <p className="mb-3 px-3 py-2 rounded-lg" style={{ background: '#f0f9ff', color: '#0c4a6e', fontSize: fz(14), lineHeight: 1.6, ...(legibleStyle ?? {}) }}>{L.diagnostic}</p>
+            )}
+
+            {/* Pontos fortes */}
+            {L.virtues.length > 0 && (
+              <div className="mb-3">
+                <p className="text-xs font-bold mb-1" style={{ color: '#166534' }}>👍 Pontos fortes</p>
+                <ul className="list-disc pl-5 space-y-0.5">
+                  {L.virtues.map((v, i) => <li key={i} className="text-xs" style={{ color: '#166534' }}>{v}</li>)}
+                </ul>
+              </div>
+            )}
+
+            {/* Erros assinalados (erro → correcção) */}
+            {L.issues.length > 0 && (
+              <div className="mb-3">
+                <p className="text-xs font-bold mb-1" style={{ color: '#991b1b' }}>A corrigir</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {L.issues.map((it, i) => (
+                    <span key={i} className="text-xs px-2 py-1 rounded-lg" style={{ background: '#fef2f2', border: '1px solid #fecaca' }}
+                      title={LANG_LABEL[it.category] ?? it.category}>
+                      <span style={{ color: '#dc2626', textDecoration: 'line-through' }}>{it.wrong}</span>
+                      {it.correct ? <> → <span style={{ color: '#166534', fontWeight: 600 }}>{it.correct}</span></> : null}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Grafia pré-acordo — aceite, cor intermédia, NÃO é erro */}
+            {L.preAO.length > 0 && (
+              <div className="mb-3">
+                <p className="text-xs font-bold mb-1" style={{ color: '#b45309' }}>Grafia pré-acordo <span style={{ fontWeight: 400, color: '#9CA3AF' }}>— aceite, não conta como erro</span></p>
+                <div className="flex flex-wrap gap-1.5">
+                  {L.preAO.map((it, i) => (
+                    <span key={i} className="text-xs px-2 py-1 rounded-lg" style={{ background: '#fff7ed', border: '1px solid #fed7aa' }}>
+                      <span style={{ color: '#b45309' }}>{it.wrong}</span>
+                      {it.correct ? <> <span style={{ color: '#9CA3AF' }}>≈</span> <span style={{ color: '#854d0e' }}>{it.correct}</span></> : null}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Como melhorar */}
+            {L.recommendations.length > 0 && (
+              <div>
+                <p className="text-xs font-bold mb-1" style={{ color: '#0369a1' }}>Como melhorar</p>
+                <ul className="list-disc pl-5 space-y-0.5">
+                  {L.recommendations.map((r, i) => <li key={i} className="text-xs" style={{ color: '#374151' }}>{r}</li>)}
+                </ul>
+              </div>
+            )}
+          </div>
+        )
+      })()}
 
       <p className="text-center text-xs pb-6" style={{ color: '#9CA3AF' }}>PROF.IA — a tua correcção</p>
     </div>

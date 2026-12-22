@@ -31,6 +31,7 @@ export interface LanguageAnalysis {
   wordCount: number                // nº de palavras analisadas (normalização)
   per100: number                   // erros por 100 palavras
   issues: LangIssue[]              // exemplos (limitados)
+  preAO?: { wrong: string; correct: string }[]   // grafia pré-acordo: ACEITE, não é erro (cor intermédia)
   virtues: string[]
   diagnostic: string
   recommendations: string[]
@@ -61,13 +62,16 @@ export async function analyzeLanguage(
     .filter(s => s.answer.length >= 4 && !/\[\?\]/.test(s.answer))
   const wordCount = items.reduce((n, s) => n + countWords(s.answer), 0)
   if (items.length === 0 || wordCount < 8) {
-    return { v: 1, counts: {}, total: 0, wordCount, per100: 0, issues: [], virtues: [],
+    return { v: 1, counts: {}, total: 0, wordCount, per100: 0, issues: [], preAO: [], virtues: [],
       diagnostic: 'Texto escrito insuficiente para uma análise de língua fiável.', recommendations: [], reliability: 'ok' }
   }
 
   const pctLine = typeof ctx.pct === 'number' ? `O aluno teve ${ctx.pct}% no teste — ajusta o tom e as recomendações a este desempenho.` : ''
-  const prompt = `És um professor de Português (norma do português europeu, ensino básico, 10-12 anos) a fazer um DIAGNÓSTICO DE ESCRITA, não a pontuar. Analisa SÓ o uso da língua nas respostas do aluno.
+  const prompt = `És um professor de Português (ensino básico, 10-12 anos) a fazer um DIAGNÓSTICO DE ESCRITA, não a pontuar. Analisa SÓ o uso da língua nas respostas do aluno.
 ${pctLine}
+
+NORMA ORTOGRÁFICA: avalia pelo Acordo Ortográfico de 1990 (AO90) — a norma oficial em vigor que os alunos aprendem na escola.
+GRAFIA PRÉ-ACORDO (ex.: "actividade", "óptimo", "director", "contacto", "espectador", "húmido" → forma AO90 "atividade", "ótimo", "diretor", "contacto"/"contato" conforme, "espetador", "húmido"): é uma variante LEGÍTIMA — NÃO é erro. NÃO a contes em "counts" nem a ponhas em "issues". Lista cada ocorrência SEPARADAMENTE em "preAO" como {"wrong": forma pré-acordo escrita, "correct": forma AO90}.
 
 Para cada resposta tens a PERGUNTA (para julgares a interpretação) e o TEXTO do aluno:
 ${items.map((s, i) => `#${i + 1} [q${s.qKey}]\nPergunta: ${s.question}\nResposta: ${s.answer}`).join('\n\n')}
@@ -76,7 +80,7 @@ CATEGORIAS (conta só problemas CLAROS, com exemplo): ortografia, acentuacao, po
 
 REGRAS:
 - Conta cada problema UMA vez, na categoria certa; dá exemplos "wrong"→"correct" (em interpretacao/coerencia, "correct" pode ser uma indicação curta do que faltou).
-- NÃO assinales notação matemática, símbolos, abreviaturas legítimas, nem escolhas de estilo aceitáveis. Não inventes erros.
+- NÃO assinales notação matemática, símbolos, abreviaturas legítimas, escolhas de estilo aceitáveis, nem grafia pré-acordo (essa vai só para "preAO"). Não inventes erros.
 - "virtues": 1 a 3 pontos fortes REAIS (ex.: frases claras, vocabulário rico, boa organização). Se não houver, lista vazia.
 - "diagnostic": 2-3 frases construtivas em PT-PT, coerentes com o desempenho.
 - "recommendations": 2 a 4 medidas concretas e accionáveis, dirigidas aos problemas dominantes.
@@ -85,6 +89,7 @@ REGRAS:
 Responde APENAS com JSON válido (sem markdown):
 {"counts":{"ortografia":0,"acentuacao":0,"pontuacao":0,"gramatica":0,"sintaxe":0,"vocabulario":0,"interpretacao":0,"coerencia":0},
 "issues":[{"category":"ortografia","wrong":"","correct":"","q":"<qKey>"}],
+"preAO":[{"wrong":"actividade","correct":"atividade"}],
 "virtues":["..."],"diagnostic":"...","recommendations":["..."],"reliability":"ok","reliabilityReason":""}`
 
   const out = await callJsonCascade(prompt, { maxTokens: 2_500 })
@@ -107,11 +112,16 @@ Responde APENAS com JSON válido (sem markdown):
     .filter((x: LangIssue) => x.wrong || x.correct)
     .slice(0, 20)
   const reliability = out.reliability === 'suspeita' ? 'suspeita' : 'ok'
+  // Grafia pré-acordo: aceite, NÃO conta como erro — vai num campo próprio (cor intermédia na UI).
+  const preAO = (Array.isArray(out.preAO) ? out.preAO : [])
+    .map((x: Record<string, unknown>) => ({ wrong: String(x.wrong ?? '').slice(0, 80), correct: String(x.correct ?? '').slice(0, 80) }))
+    .filter((x: { wrong: string; correct: string }) => x.wrong)
+    .slice(0, 20)
 
   return {
     v: 1, counts, total, wordCount,
     per100: wordCount > 0 ? Math.round((total / wordCount) * 100 * 10) / 10 : 0,
-    issues,
+    issues, preAO,
     virtues: (Array.isArray(out.virtues) ? out.virtues : []).map(String).slice(0, 4),
     diagnostic: String(out.diagnostic ?? '').slice(0, 600),
     recommendations: (Array.isArray(out.recommendations) ? out.recommendations : []).map(String).slice(0, 5),

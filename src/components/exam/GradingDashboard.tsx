@@ -1459,6 +1459,21 @@ export default function GradingDashboard({
     } finally { setTogglingAids(false) }
   }
 
+  // Mostrar a análise de língua ao aluno/pais na página de resultado (desligado por defeito).
+  const [showLang, setShowLang] = useState(!!(testSnapshot as TestSnapshot)._showLanguage)
+  const [togglingLang, setTogglingLang] = useState(false)
+  async function toggleShowLang() {
+    setTogglingLang(true)
+    try {
+      const res = await fetch(`/api/exam/sessions/${sessionId}/show-language`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ allow: !showLang }),
+      })
+      const d = await res.json()
+      if (res.ok) setShowLang(!!d.allow)
+    } finally { setTogglingLang(false) }
+  }
+
   // Retenção na divulgação: suspeitos fortes (por certificar) e os já retidos.
   const suspectList = submissions
     .map(s => ({ s, rec: parseIntegrity(s.answers), sus: strongSuspicion(parseIntegrity(s.answers)) }))
@@ -1735,6 +1750,12 @@ export default function GradingDashboard({
               style={{ borderColor: allowAids ? '#0369a1' : '#0D1B2A20', background: allowAids ? '#e0f7fc' : 'transparent', color: '#0369a1' }}
               title="Permitir ouvir a pergunta e responder por voz (desligado por defeito). O tamanho da letra e a legibilidade estão sempre disponíveis.">
               {togglingAids ? '…' : allowAids ? '🔊 Ajudas de voz ligadas' : '🔊 Permitir ajudas de voz'}
+            </button>
+            <button onClick={toggleShowLang} disabled={togglingLang}
+              className="px-4 py-2 rounded-lg text-sm font-semibold border disabled:opacity-50"
+              style={{ borderColor: showLang ? '#7C3AED' : '#0D1B2A20', background: showLang ? '#f5f3ff' : 'transparent', color: '#6b21a8' }}
+              title="Mostrar ao aluno e aos pais, na página de resultado, a análise de língua (diagnóstico, erros assinalados e taxa por 100 palavras). Desligado por defeito. Corre primeiro «Analisar língua» no separador Língua. Não altera notas.">
+              {togglingLang ? '…' : showLang ? '✍️ Língua visível aos alunos' : '✍️ Mostrar língua aos alunos'}
             </button>
             <a href={`/dashboard/exams/${sessionId}/folha`}
               className="px-4 py-2 rounded-lg text-sm font-semibold border"

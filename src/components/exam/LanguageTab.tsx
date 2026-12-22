@@ -165,6 +165,16 @@ export default function LanguageTab({
                           ))}
                         </div>
                       )}
+                      {(a.preAO?.length ?? 0) > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {a.preAO!.map((it, i) => (
+                            <span key={i} className="text-xs px-1.5 py-0.5 rounded" style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#b45309' }}
+                              title="Grafia pré-acordo — aceite, não conta como erro">
+                              {it.wrong}{it.correct ? <> <span style={{ color: '#9CA3AF' }}>≈</span> <span style={{ color: '#854d0e' }}>{it.correct}</span></> : null}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       {a.recommendations.length > 0 && (
                         <ul className="list-disc pl-5 space-y-0.5">
                           {a.recommendations.map((r, i) => <li key={i} className="text-xs" style={{ color: '#374151' }}>{r}</li>)}

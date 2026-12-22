@@ -6,6 +6,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getAllQuestions } from '@/lib/exam/types'
 import type { TestSnapshot, GradingDetail } from '@/lib/exam/types'
 import { parseIntegrity } from '@/lib/exam/integrity'
+import { readLanguage } from '@/lib/exam/language'
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -71,6 +72,29 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     }
   })
 
+  // Análise de língua para o aluno/pais — só se o professor a divulgou (_showLanguage),
+  // houver texto suficiente e a escrita for fidedigna. NUNCA se envia o sinal de
+  // "suspeita" (anti-cópia) ao aluno: se a escrita for suspeita, não se mostra nada.
+  let language = null as null | {
+    per100: number; total: number; wordCount: number
+    counts: Record<string, number>
+    issues: { category: string; wrong: string; correct: string }[]
+    preAO: { wrong: string; correct: string }[]
+    virtues: string[]; diagnostic: string; recommendations: string[]
+  }
+  if (snapshot._showLanguage) {
+    const la = readLanguage(answers)
+    if (la && la.reliability !== 'suspeita' && la.wordCount >= 8 && (la.total > 0 || la.diagnostic)) {
+      language = {
+        per100: la.per100, total: la.total, wordCount: la.wordCount,
+        counts: la.counts,
+        issues: la.issues.map(i => ({ category: i.category, wrong: i.wrong, correct: i.correct })),
+        preAO: la.preAO ?? [],
+        virtues: la.virtues, diagnostic: la.diagnostic, recommendations: la.recommendations,
+      }
+    }
+  }
+
   return NextResponse.json({
     released: true,
     title,
@@ -79,5 +103,6 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     maxScore: sub.max_score ?? snapshot.totalPoints ?? 100,
     allowAids: !!snapshot._allowAids,
     questions,
+    language,
   })
 }

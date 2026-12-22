@@ -78,6 +78,9 @@ export interface TestSnapshot {
   // Ajudas de voz (ouvir a pergunta, responder por voz) — desligadas por defeito; o
   // professor liga-as por exame. O tamanho da letra e a legibilidade estão sempre.
   _allowAids?: boolean
+  // Mostrar a análise de língua (diagnóstico + erros + taxa) ao aluno/pais na página
+  // de resultado — desligado por defeito; o professor liga-o por exame. Não altera notas.
+  _showLanguage?: boolean
   // Cache de traduções por língua → índice da questão → enunciado/opções traduzidos.
   // NÃO é enviado ao aluno no fetch público (só via /api/exam/translate).
   _translations?: Record<string, Record<string, { text: string; options?: string[] }>>
