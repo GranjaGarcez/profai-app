@@ -131,15 +131,22 @@ function gradeGrid(q: Question, rawAnswer: string): GradingDetail {
     // Avalia APENAS os grupos (linhas/colunas) que têm pelo menos uma célula no
     // gabarito. Um grupo sem gabarito não define resposta certa → fica de fora.
     const scoredGroups = [...new Set([...correct].map(idxOf))]
-    let ok = 0
+    // Crédito PARCIAL por grupo, em vez de tudo-ou-nada: no papel o aluno pode marcar
+    // várias células por linha/coluna. Reconhece as certas e penaliza (meia célula) cada
+    // marca a mais. Grupo certo e sem extras = cheio; marcar tudo = 0. No digital (uma
+    // marca por grupo forçada) o resultado é idêntico ao exacto de antes.
+    let acc = 0, exact = 0
     for (const i of scoredGroups) {
       const gi = new Set([...given].filter(c => idxOf(c) === i))
       const ci = new Set([...correct].filter(c => idxOf(c) === i))
-      if (gi.size === ci.size && [...ci].every(c => gi.has(c))) ok++
+      const hit = [...ci].filter(c => gi.has(c)).length      // células certas marcadas
+      const extra = [...gi].filter(c => !ci.has(c)).length   // marcas erradas (a mais)
+      acc += Math.min(1, Math.max(0, hit - 0.5 * extra) / (ci.size || 1))
+      if (hit === ci.size && extra === 0) exact++
     }
     const nGroups = scoredGroups.length || 1
-    score = points * ok / nGroups
-    msg = `${ok} de ${nGroups} ${g.mode === 'row' ? 'linhas' : 'colunas'} certas.`
+    score = points * acc / nGroups
+    msg = `${exact} de ${nGroups} ${g.mode === 'row' ? 'linhas' : 'colunas'} certas.`
   } else {
     const interN = [...given].filter(c => correct.has(c)).length
     const wrongN = [...given].filter(c => !correct.has(c)).length

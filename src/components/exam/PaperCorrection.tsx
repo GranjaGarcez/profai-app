@@ -57,12 +57,13 @@ function GridReview({ value, grid, onChange }: { value: string; grid: NonNullabl
     const [ar, ac] = a.split('-').map(Number), [br, bc] = b.split('-').map(Number)
     return ar - br || ac - bc
   }).join(','))
+  // Na REVISÃO o professor regista exactamente o que o aluno marcou no papel — logo
+  // marcação livre de qualquer célula, mesmo várias por linha/coluna (ao contrário do
+  // exame digital, que força uma só). A correcção dá depois o crédito parcial devido.
   const toggle = (r: number, c: number) => {
     const next = new Set(marked)
     const key = `${r}-${c}`
-    if (grid.mode === 'row') { for (let cc = 0; cc < grid.columns.length; cc++) next.delete(`${r}-${cc}`); if (!marked.has(key)) next.add(key) }
-    else if (grid.mode === 'column') { for (let rr = 0; rr < grid.rows.length; rr++) next.delete(`${rr}-${c}`); if (!marked.has(key)) next.add(key) }
-    else { next.has(key) ? next.delete(key) : next.add(key) }
+    next.has(key) ? next.delete(key) : next.add(key)
     emit(next)
   }
   return (
@@ -88,7 +89,7 @@ function GridReview({ value, grid, onChange }: { value: string; grid: NonNullabl
                       aria-label={`${grid.rows[r]} / ${grid.columns[c]}`}
                       className="w-7 h-7 rounded-md flex items-center justify-center mx-auto transition-all"
                       style={{ border: `1.5px solid ${on ? '#00B4D8' : '#cbd5e1'}`, background: on ? '#00B4D8' : 'white', color: on ? 'white' : 'transparent', fontWeight: 900 }}>
-                      {on ? (grid.mode === 'cell' ? '✕' : '●') : ''}
+                      {on ? '✕' : ''}
                     </button>
                   </td>
                 )
@@ -98,7 +99,7 @@ function GridReview({ value, grid, onChange }: { value: string; grid: NonNullabl
         </tbody>
       </table>
       <p className="text-xs mt-1" style={{ color: '#9CA3AF' }}>
-        {grid.mode === 'cell' ? 'Marca as células tal como o aluno marcou.' : grid.mode === 'row' ? 'Uma marca por linha.' : 'Uma marca por coluna.'}
+        Marca as células tal como o aluno marcou no papel — podes marcar várias por linha ou coluna.
       </p>
     </div>
   )
