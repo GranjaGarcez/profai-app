@@ -96,7 +96,10 @@ function gradeMatching(q: Question, rawAnswer: string): GradingDetail {
 // ── Correcção automática GRELHA / TABELA (grid) ───────────────────────────────
 // Objectiva, com crédito PARCIAL. Gabarito em q.grid.correct ("0-2","1-0"); resposta
 // do aluno no mesmo formato ("linha-coluna", 0-based). Três modos:
-//   • row/column: cada linha/coluna vale igual; certa se o conjunto marcado bate certo.
+//   • row/column: cada linha/coluna COM gabarito vale igual; certa se o conjunto
+//     marcado nessa linha/coluna bate exactamente com o gabarito. Linhas/colunas SEM
+//     gabarito (rótulos, "nenhuma", gabarito incompleto) não são avaliáveis → ignoradas
+//     (não dão pontos de borla a respostas em branco nem contam para o denominador).
 //   • cell: crédito = max(0, certas − erradas) / total de certas (penaliza marcar a mais).
 function parseCells(s: string): Set<string> {
   const set = new Set<string>()
@@ -109,30 +112,41 @@ function parseCells(s: string): Set<string> {
 function gradeGrid(q: Question, rawAnswer: string): GradingDetail {
   const g = q.grid
   const points = q.points
-  const correct = parseCells((g?.correct ?? []).join(','))
+  const nRows = g?.rows?.length ?? 0
+  const nCols = g?.columns?.length ?? 0
+  // Só considera células DENTRO das dimensões da grelha — defesa contra gabaritos
+  // antigos/mal-formados ou índices 1-based herdados, que falseariam a contagem.
+  const inRange = (cell: string) => {
+    const [r, c] = cell.split('-').map(Number)
+    return r >= 0 && c >= 0 && r < nRows && c < nCols
+  }
+  const correct = new Set([...parseCells((g?.correct ?? []).join(','))].filter(inRange))
   if (!g || correct.size === 0) {
     return { score: 0, max: points, feedback: 'Grelha sem gabarito definido — corrige manualmente.', auto: false }
   }
-  const given = parseCells(rawAnswer)
+  const given = new Set([...parseCells(rawAnswer)].filter(inRange))
   let score = 0, msg = ''
   if (g.mode === 'row' || g.mode === 'column') {
-    const groups = g.mode === 'row' ? g.rows.length : g.columns.length
     const idxOf = (cell: string) => { const [r, c] = cell.split('-').map(Number); return g.mode === 'row' ? r : c }
+    // Avalia APENAS os grupos (linhas/colunas) que têm pelo menos uma célula no
+    // gabarito. Um grupo sem gabarito não define resposta certa → fica de fora.
+    const scoredGroups = [...new Set([...correct].map(idxOf))]
     let ok = 0
-    for (let i = 0; i < groups; i++) {
+    for (const i of scoredGroups) {
       const gi = new Set([...given].filter(c => idxOf(c) === i))
       const ci = new Set([...correct].filter(c => idxOf(c) === i))
       if (gi.size === ci.size && [...ci].every(c => gi.has(c))) ok++
     }
-    score = points * ok / (groups || 1)
-    msg = `${ok} de ${groups} ${g.mode === 'row' ? 'linhas' : 'colunas'} certas.`
+    const nGroups = scoredGroups.length || 1
+    score = points * ok / nGroups
+    msg = `${ok} de ${nGroups} ${g.mode === 'row' ? 'linhas' : 'colunas'} certas.`
   } else {
     const interN = [...given].filter(c => correct.has(c)).length
     const wrongN = [...given].filter(c => !correct.has(c)).length
     score = points * Math.max(0, interN - wrongN) / correct.size
     msg = `${interN} de ${correct.size} células certas${wrongN ? `, ${wrongN} a mais` : ''}.`
   }
-  score = Math.min(points, Math.round(score * 100) / 100)
+  score = Math.min(points, Math.max(0, Math.round(score * 100) / 100))
   return { score, max: points, feedback: score === points ? 'Correcto.' : msg, auto: true }
 }
 
