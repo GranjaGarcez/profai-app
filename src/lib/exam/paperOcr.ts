@@ -32,11 +32,30 @@ function buildOcrPrompt(snapshot: TestSnapshot): string {
   const qs = getAllQuestions(snapshot)
   const list = qs.map(q => {
     const opts = q.options?.length ? ` | Opções: ${q.options.join(' ')}` : ''
-    const kind =
-      q.type === 'multiple_choice' ? 'escolha múltipla (transcreve APENAS a letra assinalada: A/B/C/D)'
-      : q.type === 'true_false' ? 'verdadeiro/falso (transcreve APENAS V ou F)'
-      : q.type === 'fill_blank' ? 'preenchimento de espaços (transcreve o que o aluno escreveu)'
-      : 'resposta escrita (transcreve fielmente, à letra, o que o aluno escreveu)'
+    let kind: string
+    if (q.type === 'multiple_choice') {
+      kind = 'escolha múltipla (transcreve APENAS a letra assinalada: A/B/C/D)'
+    } else if (q.type === 'true_false' && (q.statements?.length ?? 0) >= 2) {
+      const keys = q.statements!.map(s => s.key).join(', ')
+      kind = `várias afirmações para classificar V/F (devolve "chave-V" ou "chave-F" separadas por vírgula, p.ex. "1-V,2-F"; chaves: ${keys})`
+    } else if (q.type === 'true_false') {
+      kind = 'verdadeiro/falso (transcreve APENAS V ou F)'
+    } else if (q.type === 'fill_blank') {
+      kind = 'preenchimento de espaços (transcreve o que o aluno escreveu, pela ordem dos espaços)'
+    } else if (q.type === 'matching') {
+      const L = q.match?.left?.map(l => l.key).join(', ') ?? ''
+      const R = q.match?.right?.map(r => r.key).join(', ') ?? ''
+      kind = `associação de colunas (devolve os pares "esquerda-direita" separados por vírgula, p.ex. "1-a,2-c"; esquerda: ${L}; direita: ${R})`
+    } else if (q.type === 'image_label') {
+      const mk = q.image?.markers?.map(m => m.key).join(', ') ?? ''
+      kind = `legendar figura (devolve UMA linha por marcador no formato "chave: legenda"; marcadores: ${mk})`
+    } else if (q.type === 'grid') {
+      const rows = (q.grid?.rows ?? []).map((r, i) => `${i}=${r}`).join(' · ')
+      const cols = (q.grid?.columns ?? []).map((c, i) => `${i}=${c}`).join(' · ')
+      kind = `tabela/grelha com X (devolve só as células MARCADAS pelo aluno como "linha-coluna" 0-based separadas por vírgula, p.ex. "0-1,2-0". A 1.ª linha/coluna é o índice 0. Linhas: ${rows}. Colunas: ${cols})`
+    } else {
+      kind = 'resposta escrita (transcreve fielmente, à letra, o que o aluno escreveu)'
+    }
     return `Q${q.index} [${kind}]: ${q.text.slice(0, 160)}${opts}`
   }).join('\n')
 
@@ -48,6 +67,7 @@ ${list}
 REGRAS:
 - Para escolha múltipla e V/F: identifica a opção assinalada (bolha preenchida, círculo, X, ou letra escrita) e devolve só a letra (A/B/C/D) ou V/F. Se nada estiver assinalado, devolve "" com confidence baixa.
 - Para respostas escritas: transcreve à letra, mantendo a ortografia do aluno (mesmo com erros). Onde não conseguires ler uma palavra, escreve [?] no lugar e marca illegible:true.
+- Para tabela/grelha, associação, legendagem e V/F múltiplo: devolve o "text" EXACTAMENTE no formato indicado entre parênteses na linha dessa questão (ex.: grelha → "0-1,2-0"; associação → "1-a,2-c"). Se o aluno não marcou/respondeu, devolve "".
 - confidence (0.0–1.0): quão seguro estás da transcrição dessa resposta. Manuscrito difícil, rasuras ou foto tremida → confiança baixa.
 - Lê também o cabeçalho para o nome/número/turma do aluno, se visíveis.
 - É melhor marcar illegible/confiança baixa do que adivinhar.
@@ -86,11 +106,21 @@ export async function transcribePaper(
     } | null : null
     if (!parsed?.answers) continue
 
+    // Alguns modelos devolvem a chave como "Q1", "1.", "1)" ou " 1 " em vez de "1"
+    // (a lista de questões no prompt usa "Q<índice>"). Normaliza pelos dígitos para
+    // não perder NENHUMA resposta por simples diferença de formato da chave — era isto
+    // que fazia a importação aparecer toda vazia mesmo tendo o OCR lido tudo.
+    const raw = parsed.answers ?? {}
+    const byDigits: Record<string, { text?: string; confidence?: number; illegible?: boolean; notes?: string }> = {}
+    for (const [k, v] of Object.entries(raw)) {
+      const d = String(k).replace(/\D+/g, '')
+      if (d && byDigits[d] === undefined) byDigits[d] = v
+    }
     const answers: Record<string, OcrAnswer> = {}
     const flagged: string[] = []
     for (const q of getAllQuestions(snapshot)) {
       const key = String(q.index)
-      const a = parsed.answers[key] ?? {}
+      const a = raw[key] ?? byDigits[key.replace(/\D+/g, '')] ?? {}
       const conf = Math.min(Math.max(0, Number(a.confidence) ?? 0), 1)
       const illegible = Boolean(a.illegible) || /\[\?\]/.test(String(a.text ?? ''))
       answers[key] = {
