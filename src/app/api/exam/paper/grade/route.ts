@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { gradeSubmission } from '@/lib/exam/grading'
 import { analyzeWriting } from '@/lib/exam/writingAnalysis'
+import { canonicalTurma } from '@/lib/exam/turma'
 import type { TestSnapshot } from '@/lib/exam/types'
 
 export const runtime = 'nodejs'
@@ -35,13 +36,20 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Sessão não encontrada.' }, { status: 404 })
   }
 
+  // Normaliza turma/ano com a MESMA lógica determinística do fluxo digital, para a
+  // prova de papel cair na turma e ano certos (e os dados ficarem iguais aos digitais):
+  // o ano sai do dígito da turma, senão do ano do próprio teste (yearLevel).
+  const snapshot = session.test_snapshot as TestSnapshot
+  const fallbackYear = snapshot?.yearLevel ?? null
+  const { ano, turma } = canonicalTurma(undefined, studentClass, fallbackYear)
+
   const { data: submission, error: subErr } = await supabase
     .from('exam_submissions')
     .insert({
       session_id:     sessionId,
       student_name:   studentName.trim(),
       student_number: studentNumber?.trim() || null,
-      student_class:  studentClass?.trim() || null,
+      student_class:  turma || (studentClass?.trim() || null),
       answers,
       source:         'paper',
       ocr_details:    ocrDetails ?? null,
@@ -54,7 +62,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Erro ao guardar a submissão.' }, { status: 500 })
   }
 
-  const snapshot = session.test_snapshot as TestSnapshot
+  // Grava o ano canónico (best-effort: não falha se a coluna ainda não existir),
+  // tal como o fluxo digital.
+  try {
+    if (ano) await supabase.from('exam_submissions').update({ student_year: ano }).eq('id', submission.id)
+  } catch { /* migração student_year ainda não aplicada */ }
+
   // Correção + análise de escrita em paralelo, sem bloquear a resposta.
   Promise.all([gradeSubmission(snapshot, answers), analyzeWriting(snapshot, answers)])
     .then(async ([grade, writing]) => {

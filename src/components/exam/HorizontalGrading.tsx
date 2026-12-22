@@ -17,6 +17,7 @@ interface Submission {
   max_score: number | null
   status: string
   submitted_at: string
+  source?: string
 }
 interface GridDef { rows?: string[]; columns?: string[]; mode?: string; correct?: string[] }
 interface MatchDef { left?: { key: string; text: string }[]; right?: { key: string; text: string }[] }
@@ -574,6 +575,7 @@ export default function HorizontalGrading({
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1 flex-wrap">
                     <span className="text-sm font-semibold" style={{ color: '#0D1B2A' }}>{s.student_name}</span>
+                    {s.source === 'paper' && <span className="text-xs px-1.5 py-0.5 rounded" style={{ background: '#eef2ff', color: '#3730a3' }} title="Prova entregue em papel (lida por OCR)">📄 papel</span>}
                     {turma === 'all' && <span className="text-xs" style={{ color: '#9CA3AF' }}>· {labelOf(s)}</span>}
                     {reviewedByYou
                       ? <span className="text-xs px-1.5 py-0.5 rounded font-semibold" style={{ background: '#dcfce7', color: '#166534', border: '1px solid #86efac' }} title={`Corrigido À MÃO por ti (verificação manual)${d?.rev && d.rev > 1 ? ` — ${d.rev} revisões` : ''}`}>✓ revisto à mão{d?.rev && d.rev > 1 ? ` ·${d.rev}×` : ''}</span>

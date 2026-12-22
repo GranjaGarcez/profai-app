@@ -905,7 +905,13 @@ function SubmissionDetail({
         <div className="sticky top-0 bg-white border-b px-6 py-4 flex items-center justify-between z-10"
           style={{ borderColor: '#0D1B2A10' }}>
           <div>
-            <h3 className="font-bold" style={{ color: '#0D1B2A' }}>{submission.student_name}</h3>
+            <h3 className="font-bold" style={{ color: '#0D1B2A' }}>
+              {submission.student_name}
+              {submission.source === 'paper' && (
+                <span className="ml-2 align-middle text-xs px-1.5 py-0.5 rounded font-normal" style={{ background: '#eef2ff', color: '#3730a3' }}
+                  title="Prova entregue em papel (lida por OCR)">📄 papel</span>
+              )}
+            </h3>
             <p className="text-xs mt-0.5" style={{ color: '#9CA3AF' }}>
               {[submission.student_class, submission.student_number && `N.º ${submission.student_number}`]
                 .filter(Boolean).join(' · ')}
@@ -2011,6 +2017,10 @@ export default function GradingDashboard({
                         return <span className="ml-1.5 text-xs px-1.5 py-0.5 rounded" style={{ background: c.bg, color: c.fg }}
                           title="Indícios de integridade — abre para ver">🛡️ indícios</span>
                       })()}
+                      {sub.source === 'paper' && (
+                        <span className="ml-1.5 text-xs px-1.5 py-0.5 rounded" style={{ background: '#eef2ff', color: '#3730a3' }}
+                          title="Prova entregue em papel (lida por OCR)">📄 papel</span>
+                      )}
                     </td>
                     <td className="px-4 py-3" style={{ color: '#6B7280' }}>
                       {tLabel}

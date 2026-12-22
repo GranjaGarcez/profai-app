@@ -4,6 +4,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { getAllQuestions, type TestSnapshot, type Question } from '@/lib/exam/types'
+import { turmaLabel } from '@/lib/exam/turma'
 
 interface OcrAnswer { text: string; confidence: number; illegible: boolean; notes?: string }
 interface OcrResult {
@@ -47,6 +48,62 @@ function confColor(c: number): string {
   return '#b91c1c'
 }
 
+// Grelha clicável na revisão do papel — mesma marcação e serialização ("linha-coluna"
+// 0-based, ordenada) do ecrã do exame, para o professor confirmar/corrigir por cliques
+// em vez de editar a string à mão. Sincroniza answers[key] no mesmo formato gradeável.
+function GridReview({ value, grid, onChange }: { value: string; grid: NonNullable<Question['grid']>; onChange: (v: string) => void }) {
+  const marked = new Set(value.split(/[,;\n]+/).map(s => s.trim()).filter(c => /^\d+-\d+$/.test(c)))
+  const emit = (set: Set<string>) => onChange([...set].sort((a, b) => {
+    const [ar, ac] = a.split('-').map(Number), [br, bc] = b.split('-').map(Number)
+    return ar - br || ac - bc
+  }).join(','))
+  const toggle = (r: number, c: number) => {
+    const next = new Set(marked)
+    const key = `${r}-${c}`
+    if (grid.mode === 'row') { for (let cc = 0; cc < grid.columns.length; cc++) next.delete(`${r}-${cc}`); if (!marked.has(key)) next.add(key) }
+    else if (grid.mode === 'column') { for (let rr = 0; rr < grid.rows.length; rr++) next.delete(`${rr}-${c}`); if (!marked.has(key)) next.add(key) }
+    else { next.has(key) ? next.delete(key) : next.add(key) }
+    emit(next)
+  }
+  return (
+    <div className="overflow-x-auto -mx-1 px-1">
+      <table className="border-collapse">
+        <thead>
+          <tr>
+            <th className="p-1" />
+            {grid.columns.map((col, c) => (
+              <th key={c} className="p-1 text-center align-bottom" style={{ fontSize: '0.72rem', fontWeight: 700, color: '#0D1B2A', minWidth: 48 }}>{col}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {grid.rows.map((row, r) => (
+            <tr key={r}>
+              <th className="p-1 text-left" style={{ fontSize: '0.75rem', fontWeight: 700, color: '#0D1B2A', whiteSpace: 'nowrap' }}>{row}</th>
+              {grid.columns.map((_, c) => {
+                const on = marked.has(`${r}-${c}`)
+                return (
+                  <td key={c} className="p-1 text-center" style={{ border: '1px solid #e2e8f0' }}>
+                    <button type="button" onClick={() => toggle(r, c)}
+                      aria-label={`${grid.rows[r]} / ${grid.columns[c]}`}
+                      className="w-7 h-7 rounded-md flex items-center justify-center mx-auto transition-all"
+                      style={{ border: `1.5px solid ${on ? '#00B4D8' : '#cbd5e1'}`, background: on ? '#00B4D8' : 'white', color: on ? 'white' : 'transparent', fontWeight: 900 }}>
+                      {on ? (grid.mode === 'cell' ? '✕' : '●') : ''}
+                    </button>
+                  </td>
+                )
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="text-xs mt-1" style={{ color: '#9CA3AF' }}>
+        {grid.mode === 'cell' ? 'Marca as células tal como o aluno marcou.' : grid.mode === 'row' ? 'Uma marca por linha.' : 'Uma marca por coluna.'}
+      </p>
+    </div>
+  )
+}
+
 export default function PaperCorrection({ sessionId, testSnapshot }: { sessionId: string; testSnapshot: TestSnapshot }) {
   const router = useRouter()
   const questions: Question[] = getAllQuestions(testSnapshot)
@@ -87,6 +144,7 @@ export default function PaperCorrection({ sessionId, testSnapshot }: { sessionId
 
   async function grade() {
     if (!student.name.trim()) { setError('Indica o nome do aluno.'); return }
+    if (!student.class.trim()) { setError('Indica a turma — é o que arquiva a prova na turma certa.'); return }
     setPhase('grading'); setError(null)
     try {
       const res = await fetch('/api/exam/paper/grade', {
@@ -180,8 +238,13 @@ export default function PaperCorrection({ sessionId, testSnapshot }: { sessionId
             <input placeholder="Nº" value={student.number} onChange={e => setStudent(s => ({ ...s, number: e.target.value }))}
               className="px-3 py-2 rounded-lg border text-sm" style={{ borderColor: '#0D1B2A20' }} />
             <input placeholder="Turma" value={student.class} onChange={e => setStudent(s => ({ ...s, class: e.target.value }))}
-              className="px-3 py-2 rounded-lg border text-sm" style={{ borderColor: '#0D1B2A20' }} />
+              className="px-3 py-2 rounded-lg border text-sm" style={{ borderColor: student.class.trim() ? '#0D1B2A20' : '#f59e0b' }} />
           </div>
+
+          <p className="text-xs" style={{ color: student.class.trim() ? '#166534' : '#b45309' }}>
+            📁 Arquiva em: <strong>{turmaLabel(null, student.class, testSnapshot.yearLevel)}</strong>
+            {!student.class.trim() && ' — indica a turma para a prova cair na turma certa'}
+          </p>
 
           <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
             {questions.map(q => {
@@ -193,14 +256,16 @@ export default function PaperCorrection({ sessionId, testSnapshot }: { sessionId
                   style={{ borderColor: flag ? '#f59e0b' : '#e2e8f0', background: flag ? '#fffbeb' : 'white' }}>
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-xs font-semibold" style={{ color: '#0D1B2A' }}>
-                      Q{q.index} · {q.points}pt · {q.type === 'multiple_choice' ? 'escolha múltipla' : q.type === 'true_false' ? 'V/F' : q.type === 'long_answer' ? 'resposta longa' : q.type === 'fill_blank' ? 'espaços' : 'resposta curta'}
+                      Q{q.index} · {q.points}pt · {q.type === 'multiple_choice' ? 'escolha múltipla' : q.type === 'true_false' ? 'V/F' : q.type === 'long_answer' ? 'resposta longa' : q.type === 'fill_blank' ? 'espaços' : q.type === 'grid' ? 'grelha' : q.type === 'matching' ? 'associação' : q.type === 'image_label' ? 'legendagem' : 'resposta curta'}
                     </span>
                     {a && <span className="text-xs font-mono" style={{ color: confColor(a.confidence) }}>
                       {Math.round(a.confidence * 100)}%{a.illegible ? ' ⚠ ilegível' : ''}
                     </span>}
                   </div>
                   <p className="text-xs mb-1.5" style={{ color: '#6B7280' }}>{q.text.slice(0, 120)}</p>
-                  {q.type === 'multiple_choice' || q.type === 'true_false' ? (
+                  {q.type === 'grid' && q.grid ? (
+                    <GridReview value={answers[key] ?? ''} grid={q.grid} onChange={v => setAnswers(p => ({ ...p, [key]: v }))} />
+                  ) : q.type === 'multiple_choice' || (q.type === 'true_false' && !(q.statements?.length)) ? (
                     <input value={answers[key] ?? ''} onChange={e => setAnswers(p => ({ ...p, [key]: e.target.value.toUpperCase() }))}
                       className="w-20 px-2 py-1 rounded border text-sm font-mono" style={{ borderColor: '#0D1B2A20' }} />
                   ) : (
