@@ -86,13 +86,17 @@ export async function POST(request: NextRequest) {
   Promise.all([gradeSubmission(snapshot, answers), analyzeWriting(snapshot, answers)])
     .then(async ([grade, writing]) => {
       // Campos nucleares da correcção primeiro (têm de persistir sempre).
+      // MESMO caminho de estado do fluxo digital: fica "graded" (corrigido pela IA),
+      // ou "por_corrigir" se a IA não avaliou alguma aberta. NUNCA "reviewed" aqui —
+      // rever o OCR não é rever a CORRECÇÃO. "Revisto" só quando o professor ajusta/
+      // confirma a nota à mão (api/exam/submissions/[id]).
       await db
         .from('exam_submissions')
         .update({
           grading_details: grade.details,
           total_score:     grade.totalScore,
           max_score:       grade.maxScore,
-          status:          'reviewed',   // veio de revisão humana do OCR
+          status:          grade.pending > 0 ? 'por_corrigir' : 'graded',
           graded_at:       new Date().toISOString(),
         })
         .eq('id', submission.id)
