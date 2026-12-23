@@ -17,7 +17,10 @@ interface OcrResult {
 
 const THRESHOLD = 0.85
 
-// Reduz a foto para no máx. 1600px e devolve data-URI JPEG (payload menor, OCR fiável).
+// Reduz a foto para no máx. 2000px (lado maior) e devolve data-URI JPEG a 0.92.
+// Resolução/qualidade mais altas que antes (1600/0.85) porque as marcas posicionais
+// — cruzes em grelhas, bolhas de escolha múltipla, V/F — ficavam pequenas e o OCR
+// confundia-as; 2000px/0.92 mantém o payload razoável e torna as marcas legíveis.
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -26,7 +29,7 @@ function fileToDataUrl(file: File): Promise<string> {
       const img = new Image()
       img.onerror = () => reject(new Error('erro a carregar imagem'))
       img.onload = () => {
-        const max = 1600
+        const max = 2000
         const scale = Math.min(1, max / Math.max(img.width, img.height))
         const w = Math.round(img.width * scale), h = Math.round(img.height * scale)
         const canvas = document.createElement('canvas')
@@ -34,7 +37,7 @@ function fileToDataUrl(file: File): Promise<string> {
         const ctx = canvas.getContext('2d')
         if (!ctx) return resolve(reader.result as string)
         ctx.drawImage(img, 0, 0, w, h)
-        resolve(canvas.toDataURL('image/jpeg', 0.85))
+        resolve(canvas.toDataURL('image/jpeg', 0.92))
       }
       img.src = reader.result as string
     }

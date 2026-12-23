@@ -34,7 +34,7 @@ function buildOcrPrompt(snapshot: TestSnapshot): string {
     const opts = q.options?.length ? ` | Opções: ${q.options.join(' ')}` : ''
     let kind: string
     if (q.type === 'multiple_choice') {
-      kind = 'escolha múltipla (transcreve APENAS a letra assinalada: A/B/C/D)'
+      kind = 'escolha múltipla (devolve a letra assinalada: A/B/C/D; se houver mais do que uma marcada, separa por vírgula)'
     } else if (q.type === 'true_false' && (q.statements?.length ?? 0) >= 2) {
       const keys = q.statements!.map(s => s.key).join(', ')
       kind = `várias afirmações para classificar V/F (devolve "chave-V" ou "chave-F" separadas por vírgula, p.ex. "1-V,2-F"; chaves: ${keys})`
@@ -59,18 +59,25 @@ function buildOcrPrompt(snapshot: TestSnapshot): string {
     return `Q${q.index} [${kind}]: ${q.text.slice(0, 160)}${opts}`
   }).join('\n')
 
-  return `És um assistente de transcrição rigoroso. Recebes FOTOGRAFIAS de uma prova em papel já preenchida por um aluno. O teste é CONHECIDO (lista abaixo) — a tua tarefa é transcrever APENAS as RESPOSTAS do aluno, questão a questão, tal como estão escritas no papel. NUNCA inventes, completes ou corrijas a resposta do aluno; transcreve exactamente o que vês, erros incluídos.
+  return `És um assistente de transcrição rigoroso. Recebes FOTOGRAFIAS de uma prova em papel já preenchida por um aluno. O teste é CONHECIDO (lista abaixo) — a tua tarefa é transcrever APENAS as RESPOSTAS do aluno, questão a questão, tal como estão no papel. NUNCA inventes, completes ou corrijas; transcreve exactamente o que vês.
 
-QUESTÕES DO TESTE (não as transcrevas — servem só para localizares cada resposta):
+QUESTÕES DO TESTE (NÃO as transcrevas — servem só para localizares cada resposta):
 ${list}
 
-REGRAS:
-- Para escolha múltipla e V/F: identifica a opção assinalada (bolha preenchida, círculo, X, ou letra escrita) e devolve só a letra (A/B/C/D) ou V/F. Se nada estiver assinalado, devolve "" com confidence baixa.
-- Para respostas escritas: transcreve à letra, mantendo a ortografia do aluno (mesmo com erros). Onde não conseguires ler uma palavra, escreve [?] no lugar e marca illegible:true.
-- Para tabela/grelha, associação, legendagem e V/F múltiplo: devolve o "text" EXACTAMENTE no formato indicado entre parênteses na linha dessa questão (ex.: grelha → "0-1,2-0"; associação → "1-a,2-c"). Se o aluno não marcou/respondeu, devolve "".
-- confidence (0.0–1.0): quão seguro estás da transcrição dessa resposta. Manuscrito difícil, rasuras ou foto tremida → confiança baixa.
-- Lê também o cabeçalho para o nome/número/turma do aluno, se visíveis.
-- É melhor marcar illegible/confiança baixa do que adivinhar.
+REGRAS GERAIS (cumpre todas):
+1. Transcreve APENAS o que o ALUNO escreveu à mão ou assinalou. NUNCA incluas o enunciado da pergunta, texto impresso, opções impressas nem a resposta "esperada". Se a zona de resposta está em branco, devolve "" — nunca a preenchas com o que "devia" lá estar. (Erro frequente a evitar: copiar palavras da pergunta para dentro da resposta.)
+2. Transcreve LETRA A LETRA, COM os erros do aluno. NÃO corrijas ortografia, acentos, maiúsculas, pontuação nem gramática. PRESERVA tudo: se o aluno escreveu "nutrientis" NÃO escrevas "nutrientes"; se escreveu "agua"/"nao" sem acento, deixa "agua"/"nao"; mantém "porke", concordâncias erradas, etc. A transcrição TEM de mostrar os erros reais — serve para o aluno e o encarregado de educação verem o que escreveram. Corrigir é um ERRO grave.
+3. Onde não conseguires mesmo ler uma palavra, escreve [?] e marca illegible:true. Não adivinhes a palavra "provável".
+
+RESPOSTAS POSICIONAIS (escolha múltipla, V/F, grelha) — aqui o que conta é a POSIÇÃO da marca, não ler texto; são as mais importantes para acertar:
+4. Escolha múltipla: olha para CADA opção (A, B, C, D…) e vê qual tem a marca do aluno — bolha/quadrado preenchido, letra rodeada, X, visto, ou traço por cima. Devolve só essa letra. Se houver mais do que uma marcada, devolve todas separadas por vírgula. Nenhuma marcada → "".
+5. V/F (uma afirmação): vê qual das caixas (V ou F) está assinalada e devolve só V ou F.
+6. V/F (várias afirmações): para CADA afirmação (pela sua chave), vê qual caixa está assinalada; devolve "chave-V"/"chave-F" por vírgula. Não troques afirmações.
+7. Grelha/tabela: percorre LINHA A LINHA; em cada linha verifica TODAS as colunas e considera a célula marcada se tiver QUALQUER traço do aluno (X, cruz, visto, ponto, preenchido). Devolve as células marcadas como "linha-coluna" 0-based (1.ª linha e 1.ª coluna = índice 0). Pode haver várias marcas por linha/coluna — devolve todas. Confere a posição com cuidado: uma marca atribuída à coluna errada estraga a correcção.
+
+8. Devolve o "text" EXACTAMENTE no formato indicado entre parênteses na linha de cada questão (grelha → "0-1,2-0"; associação → "1-a,2-c"; legendagem → "chave: legenda"; V/F múltiplo → "1-V,2-F"). Resposta em branco → "".
+9. confidence (0.0–1.0): quão seguro estás dessa transcrição. Manuscrito difícil, marca dúbia, rasura ou foto tremida → confiança baixa. É melhor confiança baixa/illegible do que adivinhar.
+10. Lê o cabeçalho para o nome/número/turma do aluno, se visíveis.
 
 INTEGRIDADE MULTIPÁGINA (as fotos podem ser várias páginas de UMA prova, na ordem em que as recebes). No campo "warnings" acrescenta uma frase curta (PT-PT) por cada problema detetado, ou deixa a lista vazia se estiver tudo bem:
 - Se a CALIGRAFIA parecer diferente entre páginas (possível troca de folhas de outro aluno) → avisa, indicando a página.
@@ -95,9 +102,10 @@ export async function transcribePaper(
   for (const p of providers) {
     const text = await callVisionCompat(p.url, p.key, p.model, prompt, images, {
       label: `OCR:${p.label}`,
-      systemPrompt: 'Transcritor fiel de provas manuscritas. Só JSON válido. Nunca inventes respostas.',
-      maxTokens: 4096,
+      systemPrompt: 'Transcritor fiel de provas manuscritas. Transcreve à letra, com os erros do aluno (não corrijas). Só o que o aluno marcou/escreveu, nunca o enunciado. Só JSON válido. Nunca inventes respostas.',
+      maxTokens: 8192,
       timeoutMs: 60_000,
+      extraBody: { temperature: 0 },   // transcrição determinista — reduz "correcções" e invenções
     })
     const parsed = text ? parseJsonObject(text) as {
       student?: { name?: string; number?: string; class?: string }
