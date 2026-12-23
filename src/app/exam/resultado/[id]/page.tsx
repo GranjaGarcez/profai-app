@@ -2,12 +2,14 @@
 
 import { useEffect, useState, use } from 'react'
 import QuestionMedia from '@/components/exam/QuestionMedia'
+import GridAnswerView from '@/components/exam/GridAnswerView'
 import { speak, ttsAvailable } from '@/lib/a11y/speech'
 
 interface QResult {
   n: number; type: string; text: string; options: string[] | null
   match?: { left: Array<{ key: string; text: string }>; right: Array<{ key: string; text: string }> } | null
   image?: { src: string; markers: Array<{ key: string; x: number; y: number; label: string }>; mode?: 'select' | 'write' } | null
+  grid?: { rows?: string[]; columns?: string[]; correct?: string[]; mode?: string } | null
   figure?: unknown; illustration?: string | null; illustrationCredit?: string | null
   studentAnswer: string; correctAnswer: string; points: number; earned: number; feedback: string
   teacherComment?: string; exemplar?: boolean
@@ -231,7 +233,9 @@ export default function ResultPage({ params }: { params: Promise<{ id: string }>
                     })}
                   </div>
                 )
-              })() : (
+              })() : q.type === 'grid' && q.grid ? (
+                <GridAnswerView grid={q.grid} answer={q.studentAnswer} />
+              ) : (
                 <>
                   <p>
                     <span className="font-semibold" style={{ color }}>A tua resposta: </span>

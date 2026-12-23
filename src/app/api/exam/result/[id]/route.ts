@@ -59,6 +59,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       options: q.options ?? null,
       match: q.match ?? null,
       image: q.image ?? null,
+      grid: q.grid ?? null,
       figure: q.figure ?? null,
       illustration: q.illustration ?? null,
       illustrationCredit: q.illustrationCredit ?? null,

@@ -3,6 +3,7 @@
 import { useState, useMemo, Fragment } from 'react'
 import { useRouter } from 'next/navigation'
 import { getAllQuestions } from '@/lib/exam/types'
+import GridAnswerView from './GridAnswerView'
 import type { TestSnapshot, Question, GradingDetail, RubricCriterion } from '@/lib/exam/types'
 import { turmaLabel as turmaLabelOf, canonicalTurma } from '@/lib/exam/turma'
 import HorizontalGrading from '@/components/exam/HorizontalGrading'
@@ -1150,15 +1151,21 @@ function SubmissionDetail({
 
                 {/* Resposta do aluno */}
                 <div className="pl-1">
-                  <p className="text-xs font-medium mb-1" style={{ color: '#9CA3AF' }}>Resposta</p>
-                  <p className="text-sm px-3 py-2 rounded-lg"
-                    style={{ background: '#f8fafc', color: '#0D1B2A', border: '1px solid #e2e8f0', whiteSpace: 'pre-wrap' }}>
-                    {answer || <span style={{ color: '#d1d5db' }}>Sem resposta</span>}
-                  </p>
-                  {!isOpen && q.correctAnswer && (
-                    <p className="text-xs mt-1" style={{ color: '#6B7280' }}>
-                      Resposta correcta: <strong style={{ color: '#059669' }}>{q.correctAnswer}</strong>
-                    </p>
+                  <p className="text-xs font-medium mb-1" style={{ color: '#9CA3AF' }}>Resposta{q.type === 'grid' ? ' (grelha)' : ''}</p>
+                  {q.type === 'grid' && q.grid ? (
+                    <GridAnswerView grid={q.grid} answer={answer} />
+                  ) : (
+                    <>
+                      <p className="text-sm px-3 py-2 rounded-lg"
+                        style={{ background: '#f8fafc', color: '#0D1B2A', border: '1px solid #e2e8f0', whiteSpace: 'pre-wrap' }}>
+                        {answer || <span style={{ color: '#d1d5db' }}>Sem resposta</span>}
+                      </p>
+                      {!isOpen && q.correctAnswer && (
+                        <p className="text-xs mt-1" style={{ color: '#6B7280' }}>
+                          Resposta correcta: <strong style={{ color: '#059669' }}>{q.correctAnswer}</strong>
+                        </p>
+                      )}
+                    </>
                   )}
                 </div>
 
