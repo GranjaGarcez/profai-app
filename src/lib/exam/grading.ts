@@ -47,13 +47,19 @@ function normVF(x: string | undefined): string {
 function gradeTrueFalseMulti(q: Question, rawAnswer: string): GradingDetail {
   const sts = q.statements ?? []
   const given = parseMatchPairs(rawAnswer)                        // {"1":"v","2":"f",…}
-  let score = 0, ok = 0
+  const totalPts = sts.reduce((s, st) => s + (Number(st.points) || 0), 0)
+  let okPts = 0, ok = 0
   for (const s of sts) {
     const g = normVF(given[String(s.key).toLowerCase()])
-    if (g && g === normVF(s.answer)) { score += Number(s.points) || 0; ok++ }
+    if (g && g === normVF(s.answer)) { okPts += Number(s.points) || 0; ok++ }
   }
+  // A cotação da questão é SEMPRE q.points — o valor mostrado no exame e impresso na
+  // folha. Reparte-a proporcionalmente pelas afirmações certas, para um acerto total
+  // valer sempre o máximo mostrado, mesmo que a soma dos pontos das afirmações não
+  // bata com q.points (evita "a cotação não bate"). Quando batem, é idêntico ao antes.
   const max = q.points
-  score = Math.min(max, Math.round(score * 100) / 100)
+  const frac = totalPts > 0 ? okPts / totalPts : (sts.length ? ok / sts.length : 0)
+  const score = Math.min(max, Math.round(max * frac * 100) / 100)
   const gabarito = sts.map(s => `${s.key}) ${normVF(s.answer)}`).join(', ')
   return {
     score, max,
