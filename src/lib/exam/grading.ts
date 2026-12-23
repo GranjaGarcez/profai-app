@@ -203,13 +203,31 @@ function gradeImageLabel(q: Question, rawAnswer: string): GradingDetail {
 }
 
 // Clamp cada critério ao seu max e devolve undefined se input vazio
-function clampRubric(rubric: RubricCriterion[] | undefined): RubricCriterion[] | undefined {
+function clampRubric(rubric: RubricCriterion[] | undefined, maxTotal?: number): RubricCriterion[] | undefined {
   if (!rubric?.length) return undefined
-  return rubric.map(r => ({
+  const cleaned = rubric.map(r => ({
     criterion: r.criterion,
-    max: Number(r.max) || 0,
-    score: Math.min(Math.max(0, Number(r.score) || 0), Number(r.max) || 0),
+    max: Math.max(0, Number(r.max) || 0),
+    score: Math.min(Math.max(0, Number(r.score) || 0), Math.max(0, Number(r.max) || 0)),
   }))
+  // Normaliza a rubrica para somar a cotação da questão (q.points). A IA às vezes
+  // devolve critérios cujos máximos somam menos (ou mais) que a cotação — o que deixava
+  // a questão presa abaixo do seu máximo (ex.: rubrica /4 numa questão de 8 → 4/8 mesmo
+  // com acerto total). Reescala máximos e notas na mesma proporção (preserva a fracção)
+  // e acerta o arredondamento no último critério, para o total ser exactamente q.points.
+  const rubMax = cleaned.reduce((s, r) => s + r.max, 0)
+  if (maxTotal && maxTotal > 0 && rubMax > 0 && Math.abs(rubMax - maxTotal) > 0.001) {
+    const k = maxTotal / rubMax
+    const scaled = cleaned.map(r => ({
+      criterion: r.criterion,
+      max: Math.round(r.max * k * 100) / 100,
+      score: Math.round(r.score * k * 100) / 100,
+    }))
+    const drift = Math.round((maxTotal - scaled.reduce((s, r) => s + r.max, 0)) * 100) / 100
+    if (drift !== 0) { const last = scaled[scaled.length - 1]; last.max = Math.round((last.max + drift) * 100) / 100 }
+    return scaled
+  }
+  return cleaned
 }
 
 // ── Nota de correcção específica por disciplina ────────────────────────────────
@@ -332,7 +350,7 @@ ${responseFormat}`
     )
     const parsed = text ? parseJsonObject(text) as { score?: number; feedback?: string; confidence?: number; rubric?: RubricCriterion[] } | null : null
     if (!parsed) continue
-    const rubric = clampRubric(parsed.rubric)
+    const rubric = clampRubric(parsed.rubric, q.points)
     const score  = rubric ? Math.min(rubric.reduce((s, r) => s + r.score, 0), q.points) : Math.min(Math.max(0, Number(parsed.score) || 0), q.points)
     return {
       score,
