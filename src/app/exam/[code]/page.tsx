@@ -1467,6 +1467,7 @@ function QuestionCard({
                         onFocus={e => { activeFieldRef.current = k; e.target.style.borderColor = '#00B4D8' }}
                         onBlur={e => (e.target.style.borderColor = val.trim() ? '#bbf7d0' : '#e2e8f0')}
                         data-qkey={`${q.index}:${k}`}
+                        spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off"
                         rows={q.type === 'long_answer' ? 4 : 2}
                         placeholder={`resposta à alínea ${k})…`}
                         className="flex-1 min-w-0 px-4 py-2.5 rounded-xl resize-none transition-all"
@@ -1488,6 +1489,7 @@ function QuestionCard({
               <textarea
                 ref={textareaRef} value={answer} onChange={e => onChange(e.target.value)}
                 data-qkey={String(q.index)}
+                spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off"
                 rows={q.type === 'long_answer' ? 8 : 4}
                 placeholder="Escreve a tua resposta aqui..."
                 className="w-full px-4 py-3 rounded-xl resize-none transition-all"

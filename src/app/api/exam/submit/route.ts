@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { gradeSubmission } from '@/lib/exam/grading'
+import { analyzeWriting } from '@/lib/exam/writingAnalysis'
 import { canonicalTurma } from '@/lib/exam/turma'
 import { studentKey } from '@/app/api/exam/draft/route'
 import type { TestSnapshot } from '@/lib/exam/types'
@@ -81,22 +82,30 @@ export async function POST(request: NextRequest) {
     console.warn('[PROFAI] enriquecimento turma/ano falhou (migração aplicada?):', e)
   }
 
-  // Corrige assincronamente (não bloqueia a resposta ao aluno)
+  // Corrige assincronamente (não bloqueia a resposta ao aluno). O perfil de escrita
+  // (análise de erros, NÃO-pontuável) corre em paralelo — igual ao fluxo de papel —
+  // para aparecer também nas provas digitais. O corrector do browser está desligado
+  // nos campos de resposta, por isso os erros transcritos são os reais do aluno.
   const snapshot = session.test_snapshot as TestSnapshot
-  gradeSubmission(snapshot, answers)
-    .then(async ({ details, totalScore, maxScore, pending }) => {
+  Promise.all([gradeSubmission(snapshot, answers), analyzeWriting(snapshot, answers)])
+    .then(async ([grade, writing]) => {
       await supabase
         .from('exam_submissions')
         .update({
-          grading_details: details,
-          total_score:     totalScore,
-          max_score:       maxScore,
+          grading_details: grade.details,
+          total_score:     grade.totalScore,
+          max_score:       grade.maxScore,
           // Se a IA não conseguiu avaliar alguma aberta (quota/falha), fica
           // "por_corrigir" (não "graded" com zeros) → re-correção com 1 clique.
-          status:          pending > 0 ? 'por_corrigir' : 'graded',
+          status:          grade.pending > 0 ? 'por_corrigir' : 'graded',
           graded_at:       new Date().toISOString(),
         })
         .eq('id', submission.id)
+      // Perfil de escrita à parte (best-effort: a coluna writing_analysis pode não
+      // existir ainda em produção — se faltar, a correcção fica na mesma gravada).
+      try {
+        await supabase.from('exam_submissions').update({ writing_analysis: writing }).eq('id', submission.id)
+      } catch { /* coluna writing_analysis ausente */ }
     })
     .catch(err => console.error('[PROFAI] Erro na correcção:', err))
 
